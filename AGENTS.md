@@ -98,7 +98,7 @@ The parity script starts `python3` by name. On Windows, `python3 --version` must
 - Do not describe retired infrastructure (history: [docs/DECISIONS.md](docs/DECISIONS.md)) as current or planned.
 - Report what you verified versus what you assumed. Mark anything you could not run as UNVERIFIED.
 - Never kill processes by name or pattern; stop only PIDs you started.
-- Git: commit, push or open a pull request only when the person you work for asks. Contributors work on a branch in their fork and open a pull request to `main`. Only the owner merges, because a merge to `main` deploys the live site. Never add Co-Authored-By trailers.
+- Git: commit, push or open a pull request only when the person you work for asks. Only collaborators can open pull requests: they push a branch to this repository and open a pull request to `main`. Only the owner merges, because a merge to `main` deploys the live site. Never add Co-Authored-By trailers.
 - Never deploy, publish, sign in to, or load-test the live site from a contribution. `deploy:cloudflare`, `publish:snapshot` and `provision_cloudflare_admin.mjs` are for the owner.
 
 ## Security decisions

@@ -120,6 +120,28 @@ try {
       assert.match(subtitle, /6:30 PM IST/)
     } finally { await datePage.close() }
   })
+  await check('the share button is readable in light and dark mode', async () => {
+    const sharePage = await context.newPage()
+    try {
+      await sharePage.goto(fixture.origin + '/event/instincts-26-day-3-dj-night')
+      const share = sharePage.getByRole('button', { name: 'Share Event Link' })
+      await share.waitFor()
+      for (const theme of ['light', 'dark']) {
+        const contrast = await share.evaluate((button, theme) => {
+          document.documentElement.setAttribute('data-theme', theme)
+          button.style.transition = 'none'
+          const light = color => {
+            const [r, g, b] = color.match(/[\d.]+/g).map(value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+          }
+          const { color, backgroundColor } = getComputedStyle(button)
+          const ratio = light(color) / light(backgroundColor)
+          return Math.max(ratio, 1 / ratio)
+        }, theme)
+        assert.ok(contrast >= 4.5, `Share button contrast is ${contrast.toFixed(2)} in ${theme} mode`)
+      }
+    } finally { await sharePage.close() }
+  })
 
   const detail = await context.newPage()
   await detail.goto(fixture.origin + '/event/instincts-26-day-1-lights-camera-sale')

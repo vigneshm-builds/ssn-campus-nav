@@ -79,7 +79,7 @@ To use the staff console locally, run `npm run setup:local` once. It creates a l
 
 ## Contribute
 
-You do not need to know the codebase. Clone it, open it in Claude Code or Codex, and describe the problem: the repo already tells the agent how the project works, what not to break and which checks to run. [Contributing](CONTRIBUTING.md) has the steps and a prompt to paste. If a place or path is wrong, [an issue](https://github.com/vigneshm-builds/ssn-campus-nav/issues/new/choose) is enough.
+Only collaborators can open pull requests, and anyone can [open an issue](https://github.com/vigneshm-builds/ssn-campus-nav/issues/new/choose) to report a problem or ask to join. Collaborators do not need to know the codebase. Clone it, open it in Claude Code or Codex, and describe the problem: the repo already tells the agent how the project works, what not to break and which checks to run. [Contributing](CONTRIBUTING.md) has the steps and a prompt to paste.
 
 ## Find your way around
 

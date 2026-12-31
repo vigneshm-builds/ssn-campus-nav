@@ -1,6 +1,6 @@
 # Contributing
 
-Reports and fixes are welcome, including your first pull request.
+Anyone can report a problem. Only collaborators can open pull requests. To become one, say what you would like to work on in an issue.
 
 ## Report something
 
@@ -10,10 +10,10 @@ Reports and fixes are welcome, including your first pull request.
 
 You need Git, [Node.js](https://nodejs.org/) 22.23+, 24.22+ or 26.12+, Python 3.10+ and Google Chrome. You do not need a Cloudflare account or any keys.
 
-1. Fork the repository on GitHub, then clone your fork.
+1. Accept the collaborator invitation, then clone the repository.
 
    ```sh
-   git clone https://github.com/<your-username>/ssn-campus-nav.git
+   git clone https://github.com/vigneshm-builds/ssn-campus-nav.git
    cd ssn-campus-nav
    ```
 
@@ -32,7 +32,7 @@ You need Git, [Node.js](https://nodejs.org/) 22.23+, 24.22+ or 26.12+, Python 3.
 
 4. Try the change yourself: run `npm run dev:cloudflare` in `frontend/`. The **DEV** button moves a simulated GPS position, so you can walk a route without being on campus.
 5. Read the diff. You are responsible for what you submit, whoever typed it.
-6. Commit, push to your fork, and open a pull request to `main`. Fill in the template.
+6. Commit, push your branch, and open a pull request to `main`. Fill in the template.
 
 No idea what to fix? Pick something from [Good to pick up](docs/ROADMAP.md#good-to-pick-up).
 

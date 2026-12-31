@@ -462,7 +462,7 @@ export default function EventPage() {
               }}
               style={{
                 marginTop: 10, padding: '7px 16px', borderRadius: 999,
-                background: 'var(--brand)', color: '#fff', border: 'none',
+                background: 'var(--action-bg)', color: 'var(--action-ink)', border: 'none',
                 fontFamily: 'var(--font-display)', fontWeight: 600,
                 fontSize: '0.78rem', cursor: 'pointer',
               }}
