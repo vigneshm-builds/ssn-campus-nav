@@ -6,6 +6,9 @@ export function formatEventDate(value) {
   return Number.isNaN(date.getTime()) ? value : dateFormat.format(date)
 }
 
+export const formatEventTimes = event =>
+  [formatEventTime(event.start_time), formatEventTime(event.end_time)].filter(Boolean).join(' – ') || 'Time TBA'
+
 export function formatEventTime(value) {
   if (!value) return ''
   const match = /^(\d{1,2}):(\d{2})/.exec(value)

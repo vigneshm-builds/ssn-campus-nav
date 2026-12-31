@@ -37,6 +37,10 @@ assert.match(answer('Events today', { schedule: undefined }).text, /hasn’t bee
 assert.match(answer('Will the map work offline?').text, /save campus data/)
 assert.equal(answer('What is the weather in Chennai?').links, undefined)
 assert.equal(answer('Directions to Atlantis').links, undefined)
+const march = { now: new Date('2027-03-08T12:00:00+05:30'), schedule: [{ id: 'march-event', name: 'March Event', date: '2027-03-12', start_time: '14:30', end_time: '16:00', location_id: 'cse-block' }] }
+for (const question of ['events on 12 march', 'events on march 12', 'events on 12/03', 'events on friday']) {
+  assert.equal(answer(question, march).links[0].to, '/event/march-event', question)
+}
 console.log('PASS: campus answers, English and Tanglish, directions, facility lookup, menu dates, fest schedule and unsupported questions.')
 
 const cases = JSON.parse(readFileSync(new URL('./campus_help_questions.json', import.meta.url)))

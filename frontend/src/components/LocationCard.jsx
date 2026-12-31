@@ -7,17 +7,17 @@ export default function LocationCard({ location, onSelect, onDirections, isDesti
   return (
     <div
       className="location-card"
-      onClick={() => onSelect(location)}
       style={{ background: isDestination ? 'var(--surface)' : undefined }}
     >
       <span className="category-tile" style={{ '--cat': meta.color }}><Icon name={key} /></span>
       <div className="location-info">
-        <div className="location-name">{displayLocationName(location)}</div>
+        {/* Covers the whole card (see .location-name::after), so tapping anywhere opens the place. */}
+        <button type="button" className="location-name" onClick={() => onSelect(location)}>{displayLocationName(location)}</button>
         <div className="location-sub">{location.department || meta.label}</div>
       </div>
       <button
         className="go-button"
-        onClick={e => { e.stopPropagation(); onDirections(location) }}
+        onClick={() => onDirections(location)}
       >
         <Icon name="route" size={16} />
         Directions

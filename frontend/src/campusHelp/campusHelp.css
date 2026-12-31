@@ -37,7 +37,8 @@
 .campus-help-welcome { margin: 3px 0 14px; font: 650 1.1rem/1.25 var(--font-display); }
 .campus-help-topics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two columns, or one when large text would not fit in half the width. */
+  grid-template-columns: repeat(auto-fill, minmax(max(50% - 5px, min(100%, 8.5rem)), 1fr));
   gap: 8px;
 }
 .campus-help-topics button {
@@ -123,6 +124,7 @@
   border-radius: 22px;
   font-size: 1rem;
 }
+.campus-help-form input::placeholder { font-size: min(1rem, 5.3vw); }
 .campus-help-pending { margin-top: 8px; color: var(--muted); }
 .campus-help-form button, .campus-help .campus-help-primary {
   min-height: 44px;

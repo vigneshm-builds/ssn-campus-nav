@@ -20,6 +20,7 @@ import MapView from '../components/MapView'
 import SearchBar from '../components/SearchBar'
 import CategoryChips from '../components/CategoryChips'
 import LocationCard from '../components/LocationCard'
+import { formatEventTimes } from '../utils/eventDateTime'
 import Icon from '../components/Icon'
 import RoutePreviewPanel from '../components/RoutePreviewPanel'
 import NearbyFacilities from '../components/NearbyFacilities'
@@ -1321,9 +1322,9 @@ export default function Home() {
               >
                 <span className="sheet-handle" />
               </button>
-              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'0 18px 8px', gap:8 }}>
-                <div style={{ display:'flex', alignItems:'center', gap:4, minWidth:0 }}>
-                  <div className="sheet-title" style={{ padding:0 }}>
+              <div style={{ display:'flex', flexWrap:'wrap', alignItems:'center', justifyContent:'space-between', padding:'0 18px 8px', gap:8 }}>
+                <div style={{ display:'flex', flex:'1 1 9rem', alignItems:'center', gap:4, minWidth:0 }}>
+                  <div className="sheet-title" style={{ padding:0, minWidth:0, overflowWrap:'anywhere' }}>
                     {searchResults !== null ? `"${query}"` : 'Explore campus'}
                   </div>
                   {/* Bug fix (production UX hardening) — previously this was
@@ -1681,7 +1682,7 @@ export default function Home() {
                 {arrivalEvents.map(ev => (
                   <div key={ev.id} className="arrival-venue-event-row">
                     <div className="arrival-venue-event-name">{ev.name}</div>
-                    <div className="arrival-venue-event-time">{ev.start_time}–{ev.end_time}</div>
+                    <div className="arrival-venue-event-time">{formatEventTimes(ev)}</div>
                     <button
                       className="arrival-venue-event-btn"
                       onClick={() => navigate(`/event/${ev.id}`)}

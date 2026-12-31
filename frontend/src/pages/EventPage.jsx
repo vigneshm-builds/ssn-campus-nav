@@ -21,7 +21,7 @@ import { FEST_META, displayLocationName } from '../constants'
 import Icon from '../components/Icon'
 import { instinctArchiveById, INSTINCTS_ARCHIVE_TITLE } from '../data/instinctsArchive'
 import { eventPosters } from '../data/eventPosters'
-import { formatEventDate, formatEventTime } from '../utils/eventDateTime'
+import { formatEventDate, formatEventTime, formatEventTimes } from '../utils/eventDateTime'
 
 const ENTRY_ID = 'main-gate'
 
@@ -483,7 +483,7 @@ export default function EventPage() {
                   <span className="nearby-event-tag" style={{ background: f.color }}>{f.label}</span>
                   <div className="nearby-event-info">
                     <div className="nearby-event-name">{ev.name}</div>
-                    <div className="nearby-event-meta">{displayLocationName(ev.location)} · {ev.start_time}–{ev.end_time}</div>
+                    <div className="nearby-event-meta">{displayLocationName(ev.location)} · {formatEventTimes(ev)}</div>
                   </div>
                   <span className="nearby-event-arrow">›</span>
                 </Link>

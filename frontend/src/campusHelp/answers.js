@@ -17,11 +17,36 @@ const normalizeEvents = value => normalize(value).replace(/\b(workshops|competit
 const knownTypes = /\b(?:dance|technical|cultural|workshops?|competitions?|talks?|concerts?|robotics|music|sports)\b/
 const roadWords = /\b(?:roads?|paths?|walkways?|closures?)\b/
 const months = 'january february march april may june july august september october november december'.split(' ')
-const namedDate = new RegExp('\\bon (\\d{1,2})(?:st|nd|rd|th)? (' + months.join('|') + ')(?: (\\d{4}))?\\b')
+const weekdays = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ')
+const monthName = '(' + months.map(month => month.slice(0, 3) + (month.length > 3 ? '(?:' + month.slice(3) + ')?' : '')).join('|').replace('sep(?:', 'sept?(?:') + ')'
+const dayNumber = '(\\d{1,2})(?:st|nd|rd|th)?', yearNumber = '(?: (\\d{4}))?\\b'
+const dayMonth = new RegExp('\\b(?:on )?(?:the )?' + dayNumber + ' (?:of )?' + monthName + yearNumber)
+const monthDay = new RegExp('\\b(?:on )?' + monthName + ' ' + dayNumber + yearNumber)
+const numericDate = /\b(?:on )?(\d{1,2}) (\d{1,2})(?: (\d{4}|\d{2}))?\b/
+const weekday = new RegExp('\\b(?:(?:on|this|next|coming) )*(' + weekdays.join('|') + ')\\b')
 
-function eventDate(match, today) {
-  const [, day, month, explicitYear] = match
-  const prefix = String(months.indexOf(month) + 1).padStart(2, '0') + '-' + day.padStart(2, '0')
+/** The day a question names: { text, date }, with a null date when it cannot be read. */
+function readDate(query, input, today) {
+  let match = query.match(dayMonth)
+  if (match) return { text: match[0], date: eventDate(match[1], monthNumber(match[2]), match[3], today) }
+  if ((match = query.match(monthDay))) return { text: match[0], date: eventDate(match[2], monthNumber(match[1]), match[3], today) }
+  // Day first, as in India: 12/03 is 12 March.
+  if ((/\d\s*\/\s*\d/.test(input) || /\bon \d{1,2} \d{1,2}\b/.test(query)) && (match = query.match(numericDate))) {
+    return { text: match[0], date: eventDate(match[1], Number(match[2]), match[3]?.padStart(4, '20'), today) }
+  }
+  if ((match = query.match(weekday)) && !new RegExp('\\b(?:last|past|previous) ' + match[1]).test(query)) {
+    const day = new Date(today + 'T00:00:00Z')
+    day.setUTCDate(day.getUTCDate() + (weekdays.indexOf(match[1]) - day.getUTCDay() + 7) % 7)
+    return { text: match[0], date: day.toISOString().slice(0, 10) }
+  }
+  match = match || query.match(/\bon (?:the )?\d+(?:st|nd|rd|th)?\b/)
+  return match ? { text: match[0], date: null } : null
+}
+
+const monthNumber = name => months.findIndex(month => month.startsWith(name.slice(0, 3))) + 1
+
+function eventDate(day, month, explicitYear, today) {
+  const prefix = String(month).padStart(2, '0') + '-' + day.padStart(2, '0')
   const thisYear = today.slice(0, 4)
   const year = explicitYear || (prefix < today.slice(5) ? String(Number(thisYear) + 1) : thisYear)
   const date = `${year}-${prefix}`
@@ -231,22 +256,22 @@ export function answerCampusQuestion(input, {
     const fest = query.match(/\b(invente|instincts)\b/)?.[1]
     const nearby = hasPhrase(query, 'near me')
     if (nearby && !gps) return eventReply('events', 'Turn on location on the campus map to see which events are near you.', [])
-    const dateMatch = eventQuery.match(namedDate)
-    const requestedDate = dateMatch && eventDate(dateMatch, today)
-    if (dateMatch && !requestedDate) return eventReply('events', 'Please enter a valid date for the schedule.', [])
+    const namedDay = readDate(eventQuery, input, today)
+    const requestedDate = namedDay?.date
+    if (namedDay && !requestedDate) return eventReply('events', 'I couldn’t read that date. Please enter a valid date, such as 12 March or 12/03 (day first).', [])
     const time = eventQuery.match(/\b(at|after) (1[0-2]|0?[1-9])(?: ([0-5]\d))?\s*([ap]m)\b/)
     const clockTime = time && String(Number(time[2]) % 12 + (time[4] === 'pm' ? 12 : 0)).padStart(2, '0') + ':' + (time[3] || '00')
     const atTime = time?.[1] === 'at' ? clockTime : null
     const afterTime = time?.[1] === 'after' ? clockTime : null
     const venueQuery = eventQuery.replace(/\bin (?:invente|instincts)\b|\bnear me\b/g, '')
-      .replace(dateMatch?.[0] || /^$/, '').replace(time?.[0] || /^$/, '')
+      .replace(namedDay?.text || /^$/, '').replace(time?.[0] || /^$/, '')
     const venueFilter = venueQuery.match(/\b(?:at|in|near) (.+)$/)?.[1]
     const venueIds = venueFilter ? findPlaces(places, placeQuery(venueFilter.replace(/\b(?:today|tomorrow|now)\b/g, '').trim())).map(place => place.id)
       : hasPhrase(query, 'events here') ? (previous ? [previous.id] : []) : null
     if (venueIds?.length === 0) return eventReply('events', 'Which venue should I check for events?', [])
     const day = requestedDate || (/\btomorrow\b/.test(query) ? calendar(now, 1) : /\byesterday\b/.test(query) ? calendar(now, -1)
       : clockTime || /\b(today|now|tonight|this evening)\b/.test(query) ? today : null)
-    const next = /\bnext\b/.test(query)
+    const next = /\bnext\b/.test(eventQuery.replace(namedDay?.text || /^$/, ''))
     const evening = /\b(?:tonight|this evening)\b/.test(query)
     // Terms before/after "events" (including words such as dance and technical)
     // must occur in public text. Qualifiers like venue and date are separate.
@@ -285,10 +310,16 @@ export function answerCampusQuestion(input, {
   const restrooms = /\b(?:toilets?|bathrooms?|restrooms?|washrooms?)\b/.test(query)
   const water = /\b(?:water|thanni|thani)\b/.test(query)
   const facility = restrooms ? 'restroom' : water ? 'water_station' : null
-  const wantsDistance = /\b(?:how far|how long|distance|walking time)\b/.test(query)
+  const asksDistance = /\b(?:how far|how long|distance|walking time)\b/.test(query)
   const wantsFood = /\b(?:food|canteens?|eat|hungry|lunch|saapadu|sapadu|sappadu|pasikudhu|pasikuthu|juice|coffee)\b/.test(query)
-  const pair = wantsDistance && (query.match(/\bfrom (.+?) to (.+)$/) || query.match(/\bbetween (.+?) and (.+)$/))
-  const originText = pair?.[1] || query.match(/\b(?:near to|near|from|(?:nearest|closest) .+? to) (.+?)(?: to .+)?$/)?.[1]
+  const asksRoute = !facility && /\b(?:routes?|directions?|way|path|walk|navigate|go|get|reach)\b/.test(query)
+  const toFrom = asksRoute && query.match(/\bto (.+?) from (.+)$/)
+  const pair = (asksDistance || asksRoute) && (query.match(/\bfrom (.+?) to (.+)$/) || query.match(/\bbetween (.+?) and (.+)$/) ||
+    (toFrom && !/^(?:here|my location)$/.test(toFrom[2]) && [toFrom[0], toFrom[2], toFrom[1]]))
+  // "Route from CSE to ECE" is answered like "distance between CSE and ECE".
+  const wantsDistance = asksDistance || Boolean(pair)
+  const fromHere = /^(?:here|my location|me)$/.test(pair?.[1] || '')
+  const originText = fromHere ? '' : pair?.[1] || query.match(/\b(?:near to|near|from|(?:nearest|closest) .+? to) (.+?)(?: to .+)?$/)?.[1]
   const nearbyOrigin = hasPhrase(query, 'near') && mentions.find(place =>
     mentionedPlaces([place], query.split(' near ')[0]).length && !isFood(place))
   const namedOrigin = nearbyOrigin || (originText && findPlaces(places, placeQuery(originText))[0])
@@ -300,7 +331,7 @@ export function answerCampusQuestion(input, {
   if (wantsDistance) {
     const dest = pair?.[2] || query.replace(/^.*?\b(?:how far(?: is)?|how long(?: does it take)?|distance|walking time)\b/, '')
       .replace(/^\s*(?:to walk to|to|is)\s+/, '').replace(/\bfrom .+$/, '').trim()
-    if (pair && !namedOrigin) return reply('distance', 'Which campus place should I start from?')
+    if (pair && !fromHere && !namedOrigin) return reply('distance', 'Which campus place should I start from?')
     const matches = /^(?:it|there|that place)$/.test(dest) ? (previous ? [previous] : [])
       : dest === 'canteen' ? [get('main-canteen')].filter(Boolean)
         : findPlaces(places, placeQuery(dest || query.replace(/\s+how far$/, '')))
@@ -319,7 +350,7 @@ export function answerCampusQuestion(input, {
   }
   if (facility) {
     const label = facility === 'restroom' ? 'restroom' : 'water station'
-    const notice = /\b(?:ladies|women|female|men|gents|male)\b/.test(query) ? 'The campus map does not record restroom types. ' : ''
+    const notice = /\b(?:ladies|women|female|men|gents|male)\b(?! hostel)/.test(query) ? 'The campus map does not record restroom types. ' : ''
     if (originText && !namedOrigin && originText !== 'me') return reply('facility', 'Which campus place should I start from?')
     if (restrooms && water) {
       const toilet = closest(places.filter(place => place.facilities?.includes('restroom')), base)[0]
@@ -327,7 +358,20 @@ export function answerCampusQuestion(input, {
       const text = `${notice}Closest listed to ${base?.id ? displayLocationName(base) : 'your location'}. Restroom: ${toilet ? displayLocationName(toilet) : 'none saved'}. Drinking water: ${tap ? displayLocationName(tap) : 'none saved'}.`
       return placesReply('facility', originNote + text, [...new Set([toilet, tap].filter(Boolean))], base)
     }
-    const specific = !originText && mentions.length === 1 ? mentions[0] : null
+    const leftover = query.replace(/\b(?:drinking|water|thanni|thani|toilets?|bathrooms?|restrooms?|washrooms?|station|is there|are there|any|in|at|inside|the|a|for|(?:ladies|women|female|men|gents|male)(?! hostel))\b/g, ' ').replace(/\s+/g, ' ').trim()
+    const named = originText ? [] : mentions.length ? mentions : findPlaces(places, placeQuery(leftover))
+    if (named.length > 4) return reply('facility', 'Which campus place should I check for a ' + label + '?')
+    if (named.length > 1) {
+      // The name fits several places, so answer about them, never the Main Gate.
+      const having = named.filter(place => place.facilities?.includes(facility))
+      if (having.length) return placesReply('facility', notice + 'The campus map lists a ' + label + ' at ' + names(having) + '.', having)
+      // Places far apart have no shared closest one.
+      const together = named.every(place => haversine(place.lat, place.lng, named[0].lat, named[0].lng) < 200)
+      const near = together ? closest(places.filter(place => place.facilities?.includes(facility)), named[0]).slice(0, 1) : []
+      return placesReply('facility', notice + 'The campus map has no record of a ' + label + ' at ' + names(named) + '.' +
+        (near.length ? ' The closest listed is at ' + names(near) + '.' : ''), near.length ? near : named, near.length ? named[0] : undefined)
+    }
+    const [specific] = named
     if (specific) {
       const text = specific.facilities?.includes(facility) ? 'The campus map lists a ' + label + ' at ' + displayLocationName(specific) + '.'
         : 'The campus map has no record of a ' + label + ' at ' + displayLocationName(specific) + '.'
@@ -347,7 +391,7 @@ export function answerCampusQuestion(input, {
     return placesReply('food', text, sorted, base)
   }
 
-  if (!/^(?:it|block|building|department|dept|hall|gate|campus|place|location|office|main)$/.test(target) || /\bit(?: dept| department)?$/.test(query)) {
+  if (!/^(?:it|block|building|department|dept|hall|campus|place|location|office|main)$/.test(target) || /\bit(?: dept| department)?$/.test(query)) {
     const exact = findPlaces(places, target)
     if (exact.length) return venueReply(exact)
     const suggestions = findPlaces(places, target, { fuzzy: true })

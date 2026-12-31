@@ -65,6 +65,7 @@ Run `npm run check` before opening a pull request. While working, run the ones f
 | Navigation, GPS, compass, landscape, trip start | `phone_walks`, `campus_walks`, `first_fix`, `trip_origin` |
 | `src/routing/`, `src/offline/`, closures | `client_routing`, `local_navigation`, `navigation_load`, `closure_safety`, `static_graph` |
 | Bottom sheet, categories, overlays | `sheet_scroll`, `ui_overlays` |
+| Place cards, text sizes, event times on the map or event page | `readability` |
 | Ask Campus | `campus_help` (also runs the UI check) |
 | Schedule, event page, event visibility, public snapshot | `instincts_archive` (`npm.cmd run test:instincts-archive`), `schedule_switch` |
 | Menus or posters | `static_menus`, `static_posters` |

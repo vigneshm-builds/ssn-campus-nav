@@ -680,6 +680,8 @@ html:not(.app-navmode) .leaflet-container .leaflet-top.leaflet-left {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: none;
+  white-space: nowrap;
   height: 32px;
   padding: 0 12px;
   font-size: 0.78rem;
@@ -709,7 +711,7 @@ html:not(.app-navmode) .leaflet-container .leaflet-top.leaflet-left {
   justify-content: center;
   width: 28px;
   height: 28px;
-  margin: -8px;
+  margin: -8px -8px -8px 0;
   padding: 8px;
   font-size: 0.85rem;
   line-height: 1;
@@ -736,7 +738,14 @@ html:not(.app-navmode) .leaflet-container .leaflet-top.leaflet-left {
 }
 .location-card:hover { border-color: var(--line-strong); }
 .location-card:active { transform: scale(0.99); }
-.location-info { flex: 1; min-width: 0; }
+.location-card { position: relative; flex-wrap: wrap; container-type: inline-size; }
+button.location-name { display: block; width: 100%; padding: 0; border: 0; background: none; font-family: inherit; text-align: start; }
+button.location-name::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+button.location-name:focus-visible { outline: none; }
+button.location-name:focus-visible::after { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: var(--radius-md); }
+.location-card .go-button { position: relative; }
+/* With very large text, Directions moves below the name instead of squeezing it. */
+.location-info { flex: 1 1 6.5rem; min-width: 0; }
 .location-name {
   font-weight: 600;
   font-size: 0.92rem;
@@ -753,6 +762,9 @@ html:not(.app-navmode) .leaflet-container .leaflet-top.leaflet-left {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@container (max-width: 14rem) {
+  .location-name, .location-sub { white-space: normal; overflow-wrap: anywhere; }
 }
 .go-button {
   flex-shrink: 0;
@@ -1173,7 +1185,7 @@ html:not(.app-navmode) .leaflet-container .leaflet-top.leaflet-left {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  min-height: 32px;
   padding: 0 12px;
   font-size: 0.78rem;
   font-weight: 600;
