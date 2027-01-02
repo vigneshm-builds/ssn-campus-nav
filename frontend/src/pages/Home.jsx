@@ -849,26 +849,12 @@ export default function Home() {
     requestCompassPermission()
   }
 
-  // Priority 2 (Phase 4.8) root-cause fix — proven via runtime instrumentation:
-  // handleDirections falls back to routing
-  // FROM MAIN GATE whenever the user taps a destination before their live
-  // GPS position has resolved. That's a common race, not an edge case —
-  // tracking starts the moment the app launches (see the effect below that
-  // calls startTracking() on mount), but a first fix can take several
-  // seconds on a real device, and a user who already knows where they're
-  // going often taps a destination well within that window. The
-  // Main-Gate-anchored route was never corrected once the real position
-  // did arrive, which is what actually produced "my location/route looks
-  // wrong at the start of navigation, then corrects a few seconds later" —
-  // confirmed by instrumenting the exact /api/route request made in that
-  // race. Fix: the instant `position` transitions from unavailable to
-  // available while the CURRENT route was actually built from that
-  // fallback, re-request it from the real position. This is event-driven
-  // off the position update itself — no guessed delay, no polling.
+  // Only previews need correction here. The provider updates active trips
+  // synchronously when it accepts a usable location.
   useEffect(() => {
-    const destination = navMode ? navDestination : previewLoc
-    const fromGate = navMode ? navDestination?.fromGate : routeFromFallbackRef.current
-    if (!tracking || acquiringGps || !position || previewLoading || !fromGate || !destination) return
+    if (navMode || !previewActive || !tracking || acquiringGps || !position ||
+        previewLoading || !routeFromFallbackRef.current || !previewLoc) return
+    const destination = previewLoc
     let cancelled = false
     ;(async () => {
       try {
@@ -895,17 +881,13 @@ export default function Home() {
         setRouteDist(r.distance_m)
         setRouteEta(r.eta_minutes)
         setRouteWarning(r.warning || null)
-        // Only push into the live GPS-tracked route if navigation is
-        // actually underway — during the preview step there's no live
-        // route yet to update, just the preview numbers above.
-        if (navMode) setRoute(r, destination.lat, destination.lng, destination.id, destination.eventInfo)
       } catch {
         // Keep the existing (fallback) route rather than surface an error
         // for a correction the user didn't explicitly ask for.
       }
     })()
     return () => { cancelled = true }
-  }, [tracking, acquiringGps, position, accuracy, previewLoading, previewLoc, previewActive, locations, roadSegments, navMode, navDestination, setRoute])
+  }, [tracking, acquiringGps, position, accuracy, previewLoading, previewLoc, previewActive, locations, roadSegments, navMode])
 
   function handleCancelPreview() {
     previewRequestIdRef.current++ // invalidate any preview fetch still in flight
