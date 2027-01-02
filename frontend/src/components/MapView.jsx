@@ -730,14 +730,29 @@ function NavigationController({
     if (prev &&
         Math.abs(prev.lat - lat) < 0.000004 &&
         Math.abs(prev.lng - lng) < 0.000004) return
-    lastPosRef.current = { lat, lng }
-
-    // A route preview can be zoomed so far out that campus bounds prevent
-    // centering on the walker. Set both together before animating later fixes.
+    // Stop the preview's bounds-correction pan before following. Its moveend
+    // would otherwise start another pan from the old center during setView.
     if (!prev && dynamicZoom) {
-      map.setView([lat, lng], walkingZoom, { animate: false })
+      const centerForWalking = () => {
+        if (!isMapAlive()) return
+        const bounds = map.options.maxBounds
+        if (bounds) map.setMaxBounds(null)
+        try {
+          map.invalidateSize({ pan: false })
+          map.setView([lat, lng], walkingZoom, { animate: false, reset: true })
+        } finally {
+          if (bounds) map.setMaxBounds(bounds)
+        }
+        lastPosRef.current = { lat, lng }
+      }
+      if (map._animatingZoom) {
+        map.once('zoomend', centerForWalking)
+        return () => map.off('zoomend', centerForWalking)
+      }
+      centerForWalking()
       return
     }
+    lastPosRef.current = { lat, lng }
 
     let targetLat = lat
     let targetLng = lng
