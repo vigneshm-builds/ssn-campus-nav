@@ -50,6 +50,27 @@ jobs.push(['Short trip announces the remaining distance once, even after rerouti
   assert.deepEqual(await distances(), initialCalls, 'A reroute repeated a destination distance')
 }])
 
+jobs.push(['A turn first seen close by gets one instruction', {
+  from: [12.751827, 80.197114], to: 'CSE Block', voice: true,
+}, async ({ page }) => {
+  const turns = await page.evaluate(() => window.__spoken.filter(line => /\b(?:left|right|u-turn)\b/i.test(line)))
+  assert.equal(turns.length, 1, `Expected one turn instruction, heard ${turns.join(' / ')}`)
+  assert.match(turns[0], /left/i)
+}])
+
+jobs.push(['A turn first seen farther away still gets an early instruction and a confirmation', {
+  from: GATE, to: 'CSE Block', voice: true,
+}, async ({ page, at, view }) => {
+  const turns = () => page.evaluate(() => window.__spoken.filter(line => /\b(?:left|right|u-turn)\b/i.test(line)))
+  for (const point of every((await view()).path, 7)) {
+    await at(point)
+    if ((await turns()).length >= 2) break
+  }
+  const [early, confirm] = await turns()
+  assert.match(early, /^In \d+ meters, .*left/i)
+  assert.match(confirm, /^(?:Turn|Bear) left (?:in \d+ meters|now)\./i)
+}])
+
 jobs.push(['Wrong turn gives a new route, with no internet', { from: SPINE, to: 'Admin Block' }, async ({ context, at, arrived, view }) => {
   await context.setOffline(true)
   const first = await view()

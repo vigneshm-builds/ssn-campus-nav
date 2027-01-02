@@ -183,17 +183,11 @@ export function useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingP
     if (turn) {
       lastHadTurnRef.current = true
       const key = `${turn.lat.toFixed(5)},${turn.lng.toFixed(5)}`
-
-      if (turn.distanceM <= PRE_ANNOUNCE_M) {
-        // Pre-announcement: "In 80 meters, turn left"
-        const preKey = `pre-${key}`
-        if (!spokenKeys.current.has(preKey)) {
-          const rounded = Math.round(turn.distanceM / 10) * 10
-          speakOnce(preKey, `In ${rounded} meters, ${directionText(turn.direction)}.`)
-        }
-      }
+      const preKey = `pre-${key}`
 
       if (turn.distanceM <= CONFIRM_ANNOUNCE_M) {
+        // Suppress the early warning even if GPS later moves back from the turn.
+        spokenKeys.current.add(preKey)
         // Confirm: "Turn left now" or "Turn left in 20 meters"
         const confirmKey = `confirm-${key}`
         const rounded = Math.round(turn.distanceM / 5) * 5
@@ -201,6 +195,9 @@ export function useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingP
           ? `${directionText(turn.direction)} now.`
           : `${directionText(turn.direction)} in ${rounded} meters.`
         speakOnce(confirmKey, text)
+      } else if (turn.distanceM <= PRE_ANNOUNCE_M) {
+        const rounded = Math.round(turn.distanceM / 10) * 10
+        speakOnce(preKey, `In ${rounded} meters, ${directionText(turn.direction)}.`)
       }
     } else if (lastHadTurnRef.current !== false) {
       // Transition to straight — announce once per straight stretch
