@@ -102,6 +102,8 @@ L.DomUtil.setPosition = function (el, ...rest) {
 // do not know north, so its compass uses this app's own heading instead.
 L.Map.CompassBearing.include({
   _onDeviceOrientation(event) {
+    // Leaflet's throttle can deliver a queued reading after GPS takes over.
+    if (!this.enabled()) return
     const heading = compassHeading(event)
     if (heading !== null) this._map.setBearing(360 - heading)
   },

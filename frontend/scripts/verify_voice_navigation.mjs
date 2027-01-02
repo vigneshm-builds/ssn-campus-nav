@@ -47,11 +47,24 @@ await runWalks([['Navigation settings and spoken directions', {
   await page.getByRole('button', { name: 'Resume navigation follow' }).click()
   await page.clock.runFor(1500)
   assert.ok(metres((await view()).center, from) < 10, 'Recenter works without another GPS fix')
-  await page.evaluate(([latitude, longitude]) => window.__watchers.at(-1)({
-    coords: { latitude, longitude, accuracy: 5, speed: 1.6, heading: 90 }, timestamp: Date.now(),
-  }), from)
+  await page.evaluate(() => {
+    const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation'
+    window.dispatchEvent(new DeviceOrientationEvent(type, { alpha: 45, beta: 30, gamma: 0, absolute: true }))
+  })
+  await page.clock.runFor(200)
+  assert.ok(Math.abs((await view()).bearing - 45) < 1, 'The map initially follows the compass')
+  await page.evaluate(([latitude, longitude]) => {
+    const type = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation'
+    for (const alpha of [45, 120]) {
+      window.dispatchEvent(new DeviceOrientationEvent(type, { alpha, beta: 30, gamma: 0, absolute: true }))
+    }
+    window.__watchers.at(-1)({
+      coords: { latitude, longitude, accuracy: 5, speed: 1.6, heading: 90 }, timestamp: Date.now(),
+    })
+  }, from)
   await page.clock.runFor(2000)
-  assert.ok(Math.abs((await view()).bearing - 270) < 1, 'Walking east should rotate the map automatically')
+  const eastBearing = (await view()).bearing
+  assert.ok(Math.abs(eastBearing - 270) < 1, `Walking east should replace the compass bearing, got ${eastBearing}°`)
   await page.getByRole('button', { name: 'Drag or tap to resize navigation details' }).click()
   await page.getByRole('button', { name: 'Navigation Settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Navigation settings' })
