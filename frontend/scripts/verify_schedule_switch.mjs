@@ -38,6 +38,8 @@ try {
       assert.equal(await scheduleLink.getAttribute('href'), '/events')
     } else {
       assert.equal(await scheduleLink.count(), 0, 'missing page linked to the disabled schedule')
+      await schedule(page).waitFor({ state: 'hidden' })
+      assert.equal(await scheduleLink.count(), 0, 'missing page linked to the disabled schedule after loading it')
     }
     return { mapLink, scheduleLink }
   }

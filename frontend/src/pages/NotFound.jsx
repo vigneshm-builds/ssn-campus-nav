@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useScheduleOff } from '../hooks/useScheduleOff'
 
 export default function NotFound() {
-  const scheduleOff = useScheduleOff()
+  const scheduleOff = useScheduleOff({ confirmEnabled: true })
 
   return (
     <div className="page-not-found">

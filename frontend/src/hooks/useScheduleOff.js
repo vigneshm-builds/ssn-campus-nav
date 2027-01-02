@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
-import { getSavedCampusContent, isScheduleOff, subscribe } from '../data/dataClient'
+import { getSavedCampusContent, getSchedule, isScheduleOff, subscribe } from '../data/dataClient'
 
-// Reads the published switch from the saved snapshot. It never makes a request of its own.
-// Returns null until the saved data has been read, then true or false.
-export function useScheduleOff() {
+// Use the shared schedule load to confirm an optional link on a cold visit.
+// Other consumers can continue reading the saved snapshot immediately.
+export function useScheduleOff({ confirmEnabled = false } = {}) {
   const [off, setOff] = useState(() => (isScheduleOff() ? true : null))
   useEffect(() => {
     let alive = true
     const read = () => { if (alive) setOff(isScheduleOff()) }
     const stop = subscribe('schedule', read)
-    getSavedCampusContent().then(read, read)
+    const load = confirmEnabled ? getSchedule : getSavedCampusContent
+    load().then(read, read)
     return () => { alive = false; stop() }
-  }, [])
+  }, [confirmEnabled])
   return off
 }
