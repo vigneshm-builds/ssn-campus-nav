@@ -95,6 +95,10 @@ Only collaborators can open pull requests, and anyone can [open an issue](https:
 
 A merge to `main` builds and deploys the live site.
 
+## Contributors
+
+- [Sushmidha (@sushmidha8)](https://github.com/sushmidha8) contributed voice guidance, campus search, screen wake lock, detour notices and missing-page recovery in [PR #22](https://github.com/vigneshm-builds/ssn-campus-nav/pull/22).
+
 ## Licence
 
 The code is under the [MIT License](LICENSE), Copyright (c) 2026 Vignesh150606. Keep that notice in any copy.

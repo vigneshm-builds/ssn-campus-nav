@@ -181,7 +181,7 @@ export default function EventPage() {
     }
     setRoute(routePreview.route, lat, lng, id, eventInfo, routePreview.fromGate)
     if (!tracking) startTracking()
-    navigate('/', { state: { voiceTripName: displayLocationName(event.location) } })
+    navigate('/')
   }, [routePreview, event, setRoute, tracking, startTracking, navigate])
 
   // ── Distance from user to venue ───────────────────────────────────────

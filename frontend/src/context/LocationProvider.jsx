@@ -481,7 +481,7 @@ export function LocationProvider({ children }) {
         : null
     )
 
-    if (!routeRef.current?.length) return
+    if (!routeRef.current?.length || destRef.current?.fromGate) return
 
     // Suppress route logic while GPS is still acquiring to avoid false
     // off-route detection and reroutes from a bad initial cell/WiFi fix.
@@ -760,7 +760,7 @@ export function LocationProvider({ children }) {
     setRecalculating(false)
   }, [stopRealWatch, stopAutoWalkInternal, showGuidance])
 
-  const setRoute = useCallback((route, destLat, destLng, destId, eventInfo = null, fromGate = false) => {
+  const setRoute = useCallback((route, destLat, destLng, destId, eventInfo = null, fromGate = false, continuing = false) => {
     // Protect the route synchronously, before React effects/GPS permission.
     window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: true } }))
     stopAutoWalkInternal()
@@ -769,7 +769,8 @@ export function LocationProvider({ children }) {
     pendingArrivalRef.current = false
     const { path } = route
     routeRef.current  = path
-    destRef.current   = { lat: destLat, lng: destLng, id: destId ?? null, eventInfo, fromGate }
+    const trip = continuing ? destRef.current.trip : {}
+    destRef.current   = { lat: destLat, lng: destLng, id: destId ?? null, eventInfo, fromGate, trip }
     lastSnappedNodeRef.current = null
     lastSnappedAccuracyRef.current = null
     lastMatchIndexRef.current = null
@@ -827,8 +828,15 @@ export function LocationProvider({ children }) {
         ? getVisitorRouteSync(position.lat, position.lng, dest.id, accuracy) : null
       route = live ?? getRouteSync('main-gate', dest.id)
       if (!route.blocked) {
-        setRoute(route, dest.lat, dest.lng, dest.id, dest.eventInfo, !live)
-        setRecalcVersion(n => n + 1)
+        const samePath = route.path.length === routeRef.current?.length && route.path.every((point, i) =>
+          point.lat === routeRef.current[i].lat && point.lng === routeRef.current[i].lng)
+        if (samePath && dest.fromGate === !live) {
+          setClosureDetour(Boolean(route.warning))
+          return
+        }
+        // A moving GPS origin alone is not a detour.
+        setRoute(route, dest.lat, dest.lng, dest.id, dest.eventInfo, !live, true)
+        if (closureDetour || route.warning) setRecalcVersion(n => n + 1)
         return
       }
     } catch { /* Stop if the updated trip cannot be checked. */ }

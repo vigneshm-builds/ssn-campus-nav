@@ -34,7 +34,7 @@ export const noise = (seed, size) => {
   }
 }
 
-async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = false, init }, test) {
+async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = false, init, eventPath }, test) {
   const context = await browser.newContext({ ...devices[device], ...(viewport && { viewport }), permissions: ['geolocation'], serviceWorkers: 'block', reducedMotion: 'reduce' })
   try {
     await controlGps(context)
@@ -72,14 +72,21 @@ async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = fals
     const search = page.getByRole('textbox', { name: 'Search campus' })
     await search.waitFor()
     await startTracking(page)
-    await fix(page, from, 8)
-    await search.fill(to)
-    await search.press('Enter')
-    // An exact name wins, so "Sports Complex" does not open "Sports Complex & Ground".
-    const exact = page.locator('.location-card').filter({ has: page.getByText(to, { exact: true }) })
-    const card = await exact.count() ? exact : page.locator('.location-card').filter({ hasText: to })
-    await card.first().getByRole('button', { name: 'Directions' }).click()
-    await page.locator('.preview-collapsed-start-btn:not([disabled])').click()
+    if (from) await fix(page, from, 8)
+    else await page.clock.runFor(8500)
+    if (eventPath) {
+      await page.goto(fixture.origin + eventPath)
+      await page.getByRole('button', { name: 'Get Directions' }).click()
+      await page.getByRole('button', { name: 'Start Navigation' }).click()
+    } else {
+      await search.fill(to)
+      await search.press('Enter')
+      // An exact name wins, so "Sports Complex" does not open "Sports Complex & Ground".
+      const exact = page.locator('.location-card').filter({ has: page.getByText(to, { exact: true }) })
+      const card = await exact.count() ? exact : page.locator('.location-card').filter({ hasText: to })
+      await card.first().getByRole('button', { name: 'Directions' }).click()
+      await page.locator('.preview-collapsed-start-btn:not([disabled])').click()
+    }
     await page.locator('.nav-exit-btn').waitFor()
     await page.clock.runFor(1000)
     const at = async (point, accuracy = 10, ms = 2000) => { await fix(page, point, accuracy); await page.clock.runFor(ms) }

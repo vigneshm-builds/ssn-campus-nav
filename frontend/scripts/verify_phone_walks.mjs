@@ -6,6 +6,38 @@ import { every, metres, noise, runWalks } from './fixtures/phoneWalk.mjs'
 
 const GATE = [12.75137, 80.204085], SPINE = [12.75135, 80.2010], ADMIN = [12.751549, 80.19531]
 const jobs = []
+
+jobs.push(['Wait for a usable origin before giving directions', {
+  from: null, to: 'CSE Block', voice: true,
+}, async ({ page, at }) => {
+  const heard = () => page.evaluate(() => window.__spoken)
+  assert.deepEqual(await heard(), [])
+  await at([12.74, 80.21], 8)
+  assert.deepEqual(await heard(), [], 'Directions from Main Gate played outside campus')
+  await at([12.750999, 80.19703], 8)
+  await at([12.750999, 80.19703], 8)
+  assert.deepEqual(await heard(), ['Starting directions to CSE Block.', 'You are 72 meters from CSE Block.'])
+}])
+
+jobs.push(['Event trip survives Schedule and browser Back without restarting speech', {
+  from: null, eventPath: '/event/instincts-26-day-1-lights-camera-sale', voice: true,
+}, async ({ page, at, view }) => {
+  const starts = () => page.evaluate(() => window.__spoken.filter(line => line.startsWith('Starting directions')))
+  assert.deepEqual(await starts(), [])
+  await at(GATE, 8)
+  await at(GATE, 8)
+  for (const step of every((await view()).path, 9).slice(0, 49)) await at(step, 8)
+  assert.equal((await starts()).length, 1)
+  const distance = page.locator('.nav-bottom-row-collapsed')
+  const before = await distance.innerText()
+  await page.getByRole('link', { name: 'Fest Schedule' }).click()
+  await page.getByRole('heading', { name: 'Fest Schedule' }).waitFor()
+  await page.goBack()
+  await page.locator('.nav-exit-btn').waitFor()
+  await page.clock.runFor(1000)
+  assert.equal(await distance.innerText(), before)
+  assert.equal((await starts()).length, 1)
+}])
 const noisyWalk = (label, trip, seed, size, accuracy) => jobs.push([label, trip, async ({ at, arrived, offRoute, view }) => {
   const { path } = await view(), shake = noise(seed, size)
   const points = every(path, 4)
@@ -141,7 +173,7 @@ jobs.push(['Voice waits for a local voice and falls back from a missing saved ch
     const { text, voiceURI } = window.__speechEvents.at(-1)
     const saved = JSON.parse(localStorage.getItem('ssn-nav-voice-settings-v2'))
     return { text, voiceURI, savedVoice: saved.voiceURI }
-  }), { text: 'In 60 meters, turn left.', voiceURI: 'local-us', savedVoice: 'local-us' })
+  }), { text: 'This is a sample of your navigation voice.', voiceURI: 'local-us', savedVoice: 'local-us' })
 }])
 
 function mockWakeLock() {

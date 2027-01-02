@@ -712,9 +712,16 @@ function NavigationController({
   }, [map])
   /* eslint-enable react-hooks/immutability */
 
+  const walkingZoom = (remainingDist != null && remainingDist < DEST_ZOOM_M) ||
+    (nextTurnDist != null && nextTurnDist < TURN_ZOOM_M) ? ZOOM_CLOSE : ZOOM_WALK
+
   // ── Camera follow + look-ahead (lower-third positioning) ───────────
   useEffect(() => {
-    if (!followUser || !userPosition || !isMapAlive()) return
+    if (!followUser || !userPosition || !isMapAlive()) {
+      // Recenter even when the walker stood still while panning.
+      lastPosRef.current = null
+      return
+    }
 
     const { lat, lng } = userPosition
 
@@ -724,6 +731,13 @@ function NavigationController({
         Math.abs(prev.lat - lat) < 0.000004 &&
         Math.abs(prev.lng - lng) < 0.000004) return
     lastPosRef.current = { lat, lng }
+
+    // A route preview can be zoomed so far out that campus bounds prevent
+    // centering on the walker. Set both together before animating later fixes.
+    if (!prev && dynamicZoom) {
+      map.setView([lat, lng], walkingZoom, { animate: false })
+      return
+    }
 
     let targetLat = lat
     let targetLng = lng
@@ -750,36 +764,35 @@ function NavigationController({
       easeLinearity: 0.5,
       noMoveStart: true,
     })
-  }, [userPosition, followUser, headingUp, heading, map, isMapAlive])
+  }, [userPosition, followUser, headingUp, heading, map, isMapAlive, dynamicZoom, walkingZoom])
 
   // ── Smart dynamic zoom ─────────────────────────────────────────────
   // Only changes near turns, near destination, or after rerouting.
   // Never oscillates — guarded by threshold + debounce.
   useEffect(() => {
-    if (!followUser || !dynamicZoom || !isMapAlive()) return
-
-    let target = ZOOM_WALK
-    if      (remainingDist != null && remainingDist < DEST_ZOOM_M) target = ZOOM_CLOSE
-    else if (nextTurnDist  != null && nextTurnDist  < TURN_ZOOM_M) target = ZOOM_CLOSE
+    if (!followUser || !dynamicZoom || !isMapAlive()) {
+      clearTimeout(zoomTimerRef.current)
+      return
+    }
 
     const current = map.getZoom()
-    if (Math.abs(current - target) < 0.25) return   // already close enough
+    if (Math.abs(current - walkingZoom) < 0.25) return   // already close enough
 
     if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current)
     zoomTimerRef.current = setTimeout(() => {
       // Guard again: this fires after a 300ms delay, during which the
       // component may have unmounted (e.g. user navigated away).
       if (!isMapAlive()) return
-      map.setZoom(target, { animate: true })
+      map.setZoom(walkingZoom, { animate: true })
     }, 300)
-  }, [remainingDist, nextTurnDist, followUser, dynamicZoom, map, isMapAlive])
+  }, [walkingZoom, followUser, dynamicZoom, map, isMapAlive])
 
   // ── Fit-bounds after route recalculation ──────────────────────────
   useEffect(() => {
     const rv = recalcVersion ?? 0
     if (rv <= 0 || rv === prevRecalcRef.current) return
     prevRecalcRef.current = rv
-    if (!routePath?.length) return
+    if (followUser || !routePath?.length) return
     fitTimerRef.current = setTimeout(() => {
       if (!isMapAlive()) return
       try {
@@ -788,7 +801,7 @@ function NavigationController({
       } catch { /* ignore edge-case bound errors */ }
     }, 600)
     return () => { if (fitTimerRef.current) clearTimeout(fitTimerRef.current) }
-  }, [recalcVersion, routePath, map, isMapAlive])
+  }, [recalcVersion, routePath, followUser, map, isMapAlive])
 
   // ── Cleanup ────────────────────────────────────────────────────────
   // Deliberately does NOT call resetBearing()/setBearing() here. The map

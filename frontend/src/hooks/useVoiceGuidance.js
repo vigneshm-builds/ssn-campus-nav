@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocalSpeechVoices } from './useLocalSpeechVoices'
 
+// A trip outlives Home when the visitor opens Schedule. Entries disappear
+// once the provider releases the corresponding trip identity.
+const voiceProgress = new WeakMap()
 const STORAGE_KEY = 'ssn-nav-voice-settings-v2'
 const DEFAULT_SETTINGS = { enabled: false, volume: 1, rate: 1, voiceURI: '' }
 const EARLY_M = 60
@@ -38,7 +41,13 @@ function turnPrompt(turn, next, now) {
 
 function loadSettings() {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(STORAGE_KEY)) }
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
+    return {
+      voiceURI: typeof saved?.voiceURI === 'string' ? saved.voiceURI : '',
+      enabled: saved?.enabled === true,
+      volume: Number.isFinite(saved?.volume) ? Math.min(1, Math.max(0, saved.volume)) : 1,
+      rate: Number.isFinite(saved?.rate) ? Math.min(2, Math.max(0.5, saved.rate)) : 1,
+    }
   } catch {
     return DEFAULT_SETTINGS
   }
@@ -52,14 +61,13 @@ function newTrip(plan = null) {
 }
 
 export function useVoiceGuidance({
-  tracking, hasRoute, remainingDist, turns, turnPlan, offRoute, arrived = false, destinationName,
+  tracking, hasRoute, trip, recalcVersion, remainingDist, turns, turnPlan, offRoute, arrived = false, destinationName,
 }) {
   const [settings, setSettings] = useState(loadSettings)
   const synthesis = typeof window === 'undefined' ? null : window.speechSynthesis
   const supported = !!synthesis && typeof SpeechSynthesisUtterance === 'function'
   const voices = useLocalSpeechVoices(synthesis)
   const voice = voices.find(candidate => candidate.voiceURI === settings.voiceURI) ?? voices[0]
-  const trip = useRef(null)
 
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)) } catch { /* storage unavailable */ }
@@ -69,7 +77,7 @@ export function useVoiceGuidance({
   useEffect(() => cancel, [cancel])
 
   const speakRaw = useCallback((text, interrupt = false) => {
-    if (!supported || !voice) return false
+    if (!supported || !voice || !settings.volume) return false
     if (interrupt) cancel()
     else if (synthesis.speaking || synthesis.pending) return false
     const utterance = new SpeechSynthesisUtterance(text)
@@ -102,17 +110,13 @@ export function useVoiceGuidance({
     return speak(intro + straight, true)
   }, [speak])
 
-  const announceNavigationStart = useCallback((name, distance, plan) => {
-    const state = newTrip(plan)
-    trip.current = state
-    state.needsIntro = settings.enabled && !speakIntro(state, name, distance, plan)
-  }, [settings.enabled, speakIntro])
-
   useEffect(() => {
-    if (!tracking || !hasRoute || remainingDist == null || !settings.enabled) return
+    if (!trip || !tracking || !hasRoute || remainingDist == null || !settings.enabled || !settings.volume || !voice) return
 
-    const state = { ...(trip.current ?? newTrip(turnPlan)) }
-    trip.current = state
+    const state = { ...(voiceProgress.get(trip) ?? { ...newTrip(turnPlan), needsIntro: true, recalcVersion }) }
+    const updated = state.recalcVersion !== recalcVersion
+    state.recalcVersion = recalcVersion
+    voiceProgress.set(trip, state)
     const [turn, next] = turns
     const key = turn && turnKey(turn)
     if (state.plan !== turnPlan) {
@@ -133,11 +137,12 @@ export function useVoiceGuidance({
       return
     }
     state.offRoute = false
-    if (state.needsIntro && speakIntro(state, destinationName, remainingDist, turns)) {
+    if (state.needsIntro) {
+      if (!destinationName || !speakIntro(state, destinationName, remainingDist, turns)) return
       state.needsIntro = false
       state.straightAt = Date.now()
-      return
     }
+    if (updated) speak('Route updated. Follow the new path.', true)
 
     if (turn?.distanceM <= SKIP_EARLY_M) {
       state.early.add(key)
@@ -177,21 +182,24 @@ export function useVoiceGuidance({
         state.straightAt = Date.now()
       }
     }
-  }, [arrived, destinationName, hasRoute, offRoute, remainingDist, settings.enabled, speak, speakIntro, tracking, turnPlan, turns])
+  }, [arrived, destinationName, hasRoute, offRoute, remainingDist, settings.enabled, settings.volume, speak, speakIntro, tracking, turnPlan, turns, trip, recalcVersion, voice])
 
   const setEnabled = useCallback((enabled) => {
     setSettings(value => ({ ...value, enabled }))
     if (!enabled) cancel()
-    else if (hasRoute && !arrived) speakRaw('Voice guidance is on.', true)
-  }, [arrived, cancel, hasRoute, speakRaw])
-  const setVolume = useCallback((volume) => setSettings(value => ({ ...value, volume: Math.min(1, Math.max(0, volume)) })), [])
+    else if (tracking && hasRoute && !arrived) speakRaw('Navigation started. Voice guidance is on.', true)
+  }, [arrived, cancel, hasRoute, speakRaw, tracking])
+  const setVolume = useCallback((volume) => {
+    if (!volume) cancel()
+    setSettings(value => ({ ...value, volume: Math.min(1, Math.max(0, volume)) }))
+  }, [cancel])
   const setRate = useCallback((rate) => setSettings(value => ({ ...value, rate: Math.min(2, Math.max(0.5, rate)) })), [])
   const setVoiceURI = useCallback((voiceURI) => setSettings(value => ({ ...value, voiceURI })), [])
-  const testVoice = useCallback(() => speakRaw('In 60 meters, turn left.', true), [speakRaw])
+  const testVoice = useCallback(() => speakRaw('This is a sample of your navigation voice.', true), [speakRaw])
 
   return {
     supported, settings, voices, selectedVoiceURI: voice?.voiceURI ?? '',
     setEnabled, setVolume, setRate, setVoiceURI,
-    testVoice, announceNavigationStart, speak, cancel,
+    testVoice, cancel,
   }
 }
