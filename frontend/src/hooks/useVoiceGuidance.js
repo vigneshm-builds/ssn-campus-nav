@@ -1,218 +1,196 @@
-/**
- * useVoiceGuidance — spoken navigation announcements via SpeechSynthesis API.
- *
- * Phase 9 fixes:
- * - Correct turn direction labels (slight left/right, u-turn)
- * - Pre-announce at 80m (early warning) + confirm at 25m
- * - Deduplicate via stable (lat,lng) turn key — never spams
- * - "Continue straight" only fires on transition, never on every tick
- * - No false turns: uses corrected 20° threshold from geo.js
- */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { computeUpcomingTurn } from '../utils/geo'
+import { useLocalSpeechVoices } from './useLocalSpeechVoices'
 
-// Bug fix: bumped from 'ssn-nav-voice-settings' to '...-v2'. The default
-// below was already `enabled: false`, but loadSettings() merges *over*
-// whatever's already in localStorage — so anyone who had this app open
-// during an earlier build (before the off-default existed, when it was
-// effectively on-by-default) still had `enabled: true` sitting in their
-// browser, and every session since kept silently honoring that stale
-// value as if it were a deliberate recent choice. Voice must default off
-// in every condition, including a returning browser with old state, not
-// only a genuinely first-ever visit — so this is a one-time, intentional
-// key bump: it abandons any pre-existing stored value (old key is simply
-// never read again) and gives every browser, new or returning, a clean
-// `enabled: false` start. Explicit choices made from here on (new key)
-// are still persisted and respected exactly as before.
 const STORAGE_KEY = 'ssn-nav-voice-settings-v2'
-const DEFAULT_SETTINGS = { enabled: false, volume: 1, rate: 1 }
-
-// Pre-announce at this distance (early warning)
-const PRE_ANNOUNCE_M = 80
-// Confirm announcement at this distance (action prompt)
-const CONFIRM_ANNOUNCE_M = 25
+const DEFAULT_SETTINGS = { enabled: false, volume: 1, rate: 1, voiceURI: '' }
+const EARLY_M = 60
+const SKIP_EARLY_M = 25
+const ACTION_M = 12
+const CLOSE_TURNS_M = 22
+const LONG_STRAIGHT_M = 120
+const STRAIGHT_REMINDER_MS = 150_000
 
 function directionText(dir) {
   switch (dir) {
-    case 'slight left':  return 'Bear left'
+    case 'slight left': return 'Bear left'
     case 'slight right': return 'Bear right'
-    case 'left':         return 'Turn left'
-    case 'right':        return 'Turn right'
-    case 'u-turn':       return 'Make a U-turn'
-    default:             return 'Continue straight'
+    case 'left': return 'Turn left'
+    case 'right': return 'Turn right'
+    case 'u-turn': return 'Make a U-turn'
+    default: return 'Continue straight'
   }
+}
+
+const turnKey = turn => [turn.lat.toFixed(5), turn.lng.toFixed(5), turn.direction].join(',')
+const roundedDistance = distance => Math.max(5, Math.round(distance / 5) * 5)
+
+function followingTurn(turn, next) {
+  return next && next.distanceM - turn.distanceM <= CLOSE_TURNS_M ? next : null
+}
+
+function turnPrompt(turn, next, now) {
+  const direction = directionText(turn.direction)
+  const first = now
+    ? `${direction} now`
+    : `In ${roundedDistance(turn.distanceM)} meters, ${direction.toLowerCase()}`
+  return next ? `${first}, then ${directionText(next.direction).toLowerCase()}.` : `${first}.`
 }
 
 function loadSettings() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return DEFAULT_SETTINGS
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
-  } catch { return DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(STORAGE_KEY)) }
+  } catch {
+    return DEFAULT_SETTINGS
+  }
 }
 
-function saveSettings(settings) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)) } catch { /* localStorage unavailable */ }
+function newTrip(plan = null) {
+  return {
+    plan, early: new Set(), confirmed: new Set(), lastDistanceThreshold: Infinity,
+    arrived: false, offRoute: false, needsIntro: false, straightAt: Date.now(),
+  }
 }
 
-export function useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingPath, offRoute, arrived = false }) {
+export function useVoiceGuidance({
+  tracking, hasRoute, remainingDist, turns, turnPlan, offRoute, arrived = false, destinationName,
+}) {
   const [settings, setSettings] = useState(loadSettings)
-  const supported = typeof window !== 'undefined' && 'speechSynthesis' in window
+  const synthesis = typeof window === 'undefined' ? null : window.speechSynthesis
+  const supported = !!synthesis && typeof SpeechSynthesisUtterance === 'function'
+  const voices = useLocalSpeechVoices(synthesis)
+  const voice = voices.find(candidate => candidate.voiceURI === settings.voiceURI) ?? voices[0]
+  const trip = useRef(null)
 
-  const spokenKeys      = useRef(new Set())
-  const lastDistanceThreshold = useRef(Infinity)
-  const offRouteSpoken  = useRef(false)
-  const lastHadTurnRef  = useRef(null)
-  const settingsRef     = useRef(settings)
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)) } catch { /* storage unavailable */ }
+  }, [settings])
 
-  useEffect(() => { settingsRef.current = settings }, [settings])
-  useEffect(() => { saveSettings(settings) }, [settings])
+  const cancel = useCallback(() => { synthesis?.cancel() }, [synthesis])
+  useEffect(() => cancel, [cancel])
 
-  const speakRaw = useCallback((text) => {
-    if (!supported) return
-    const utter = new SpeechSynthesisUtterance(text)
-    utter.volume = settingsRef.current.volume
-    utter.rate   = settingsRef.current.rate
-    window.speechSynthesis.speak(utter)
-  }, [supported])
+  const speakRaw = useCallback((text, interrupt = false) => {
+    if (!supported || !voice) return false
+    if (interrupt) cancel()
+    else if (synthesis.speaking || synthesis.pending) return false
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.voice = voice
+    utterance.volume = settings.volume
+    utterance.rate = settings.rate
+    synthesis.speak(utterance)
+    return true
+  }, [cancel, settings.rate, settings.volume, supported, synthesis, voice])
 
-  const speak = useCallback((text) => {
-    if (!supported || !settingsRef.current.enabled) return
-    speakRaw(text)
-  }, [supported, speakRaw])
+  const speak = useCallback((text, interrupt) => settings.enabled && speakRaw(text, interrupt), [settings.enabled, speakRaw])
 
-  const speakOnce = useCallback((key, text) => {
-    if (spokenKeys.current.has(key)) return
-    spokenKeys.current.add(key)
-    speak(text)
+  const speakIntro = useCallback((state, name, distance, [turn, next]) => {
+    const straightM = turn?.distanceM ?? distance
+    const intro = name ? `Starting directions to ${name}.` : 'Starting directions.'
+    const following = turn && followingTurn(turn, next)
+    if (turn && turn.distanceM <= ACTION_M) {
+      if (!speak(`${intro} ${turnPrompt(turn, following, true)}`, true)) return false
+      state.confirmed.add(turnKey(turn))
+      if (following) state.early.add(turnKey(following))
+      return true
+    }
+    if (turn && turn.distanceM > SKIP_EARLY_M && turn.distanceM <= EARLY_M) {
+      if (!speak(`${intro} ${turnPrompt(turn, following, false)}`, true)) return false
+      state.early.add(turnKey(turn))
+      if (following) state.early.add(turnKey(following))
+      return true
+    }
+    const straight = straightM >= LONG_STRAIGHT_M ? ` Go straight for ${roundedDistance(straightM)} meters.` : ''
+    return speak(intro + straight, true)
   }, [speak])
 
-  const cancel = useCallback(() => {
-    if (!supported) return
-    window.speechSynthesis.cancel()
-  }, [supported])
+  const announceNavigationStart = useCallback((name, distance, plan) => {
+    const state = newTrip(plan)
+    trip.current = state
+    state.needsIntro = settings.enabled && !speakIntro(state, name, distance, plan)
+  }, [settings.enabled, speakIntro])
 
   useEffect(() => {
-    return () => { if (supported) window.speechSynthesis.cancel() }
-  }, [supported])
+    if (!tracking || !hasRoute || remainingDist == null || !settings.enabled) return
 
-  // Bug found during production verification, reproducible from the code
-  // (not observed live): a reroute can legitimately fire while a turn is
-  // already inside its PRE_ANNOUNCE_M/CONFIRM_ANNOUNCE_M window — cutting a
-  // corner during a turn is exactly the kind of deviation that trips
-  // off-route detection, so this isn't a rare edge case, it's the most
-  // likely moment for a reroute to happen. If the recalculated route still
-  // has the same immediate upcoming turn (same point, which it usually
-  // does — a reroute around a temporary deviation typically rejoins the
-  // same path), wiping the whole spokenKeys set here causes that turn's
-  // pre-announcement or confirm ("Turn left now") to fire a second time
-  // seconds after the first, which sounds like a bug to the user even
-  // though each individual announcement was itself correctly deduplicated.
-  //
-  // Fix: prune away keys for turns that are no longer upcoming (so a
-  // genuinely new route still announces its new turns fresh), but keep
-  // keys tied to whichever turn is still the immediate upcoming one, so
-  // that turn isn't re-announced just because the route object changed.
-  const resetForNewRoute = useCallback((newRemainingPath) => {
-    const currentTurn = newRemainingPath ? computeUpcomingTurn(newRemainingPath) : null
-    const currentKey = currentTurn ? `${currentTurn.lat.toFixed(5)},${currentTurn.lng.toFixed(5)}` : null
-    const preserve = new Set(['nav-started'])
-    if (currentKey) {
-      preserve.add(`pre-${currentKey}`)
-      preserve.add(`confirm-${currentKey}`)
+    const state = trip.current ?? (trip.current = newTrip(turnPlan))
+    const [turn, next] = turns
+    const key = turn && turnKey(turn)
+    if (state.plan !== turnPlan) {
+      // A reroute can leave the same maneuver directly ahead.
+      state.early = new Set(key && state.early.has(key) ? [key] : [])
+      state.confirmed = new Set(key && state.confirmed.has(key) ? [key] : [])
+      state.plan = turnPlan
+      state.offRoute = false
     }
-    spokenKeys.current = new Set([...spokenKeys.current].filter(k => preserve.has(k)))
-    offRouteSpoken.current = false
-    // Same reasoning as above: if we already know whether the new path is
-    // currently in a turn or a straight stretch, reflect that directly
-    // instead of resetting to null, which would otherwise re-fire
-    // "Continue straight" immediately after a reroute that didn't actually
-    // change the straight-vs-turn state.
-    lastHadTurnRef.current = newRemainingPath ? !!currentTurn : null
-  }, [])
 
-  const announceNavigationStart = useCallback(() => {
-    lastDistanceThreshold.current = Infinity
-    speakOnce('nav-started', 'Navigation started. Follow the highlighted path.')
-  }, [speakOnce])
+    if (arrived) {
+      if (!state.arrived) state.arrived = speak(`You have arrived at ${destinationName || 'your destination'}.`, true)
+      return
+    }
 
-  const testVoice = useCallback(() => {
-    speakRaw('Voice guidance is active. Turn left in 50 meters.')
-  }, [speakRaw])
-
-  const setEnabled = useCallback((enabled) => setSettings(s => ({ ...s, enabled })), [])
-  const setVolume  = useCallback((volume)  => setSettings(s => ({ ...s, volume: Math.min(1, Math.max(0, volume)) })), [])
-  const setRate    = useCallback((rate)    => setSettings(s => ({ ...s, rate: Math.min(2, Math.max(0.5, rate)) })), [])
-
-  // Keep destination milestones for the whole trip, even after rerouting.
-  useEffect(() => {
-    if (!tracking || !hasRoute || arrived || offRoute || remainingDist == null || remainingDist > 200) return
-    const threshold = remainingDist <= 100 ? 100 : 200
-    if (threshold >= lastDistanceThreshold.current) return
-    lastDistanceThreshold.current = threshold
-    speak(`You are ${Math.round(remainingDist)} meters from your destination.`)
-  }, [tracking, hasRoute, remainingDist, offRoute, arrived, speak])
-
-  useEffect(() => {
-    if (!arrived) return
-    cancel()
-    speakOnce('arrived', 'You have arrived at your destination.')
-  }, [arrived, cancel, speakOnce])
-
-  // Off-route — once per episode
-  useEffect(() => {
     if (offRoute) {
-      if (!offRouteSpoken.current) {
-        offRouteSpoken.current = true
-        speak('Off route. Recalculating.')
-      }
-    } else {
-      offRouteSpoken.current = false
+      if (!state.offRoute) state.offRoute = speak('Off route. Recalculating.')
+      return
     }
-  }, [offRoute, speak])
+    state.offRoute = false
+    if (state.needsIntro && speakIntro(state, destinationName, remainingDist, turns)) {
+      state.needsIntro = false
+      state.straightAt = Date.now()
+      return
+    }
 
-  // Turn-by-turn — Phase 9 fixes:
-  // 1. Pre-announce at PRE_ANNOUNCE_M (early warning)
-  // 2. Confirm at CONFIRM_ANNOUNCE_M (action prompt)
-  // 3. Each announcement fired exactly once per physical turn (keyed on lat,lng)
-  // 4. "Continue straight" only on *transition* (not every tick)
-  useEffect(() => {
-    if (!tracking || !hasRoute || arrived || !remainingPath?.length) return
-    const turn = computeUpcomingTurn(remainingPath)
-
-    if (turn) {
-      lastHadTurnRef.current = true
-      const key = `${turn.lat.toFixed(5)},${turn.lng.toFixed(5)}`
-      const preKey = `pre-${key}`
-
-      if (turn.distanceM <= CONFIRM_ANNOUNCE_M) {
-        // Suppress the early warning even if GPS later moves back from the turn.
-        spokenKeys.current.add(preKey)
-        // Confirm: "Turn left now" or "Turn left in 20 meters"
-        const confirmKey = `confirm-${key}`
-        const rounded = Math.round(turn.distanceM / 5) * 5
-        const text = rounded <= 5
-          ? `${directionText(turn.direction)} now.`
-          : `${directionText(turn.direction)} in ${rounded} meters.`
-        speakOnce(confirmKey, text)
-      } else if (turn.distanceM <= PRE_ANNOUNCE_M) {
-        const rounded = Math.round(turn.distanceM / 10) * 10
-        speakOnce(preKey, `In ${rounded} meters, ${directionText(turn.direction)}.`)
+    if (turn?.distanceM <= SKIP_EARLY_M) {
+      state.early.add(key)
+      if (turn.distanceM <= ACTION_M && !state.confirmed.has(key)) {
+        const following = followingTurn(turn, next)
+        if (speak(turnPrompt(turn, following, true), true)) {
+          state.confirmed.add(key)
+          if (following) state.early.add(turnKey(following))
+          state.straightAt = Date.now()
+        }
       }
-    } else if (lastHadTurnRef.current !== false) {
-      // Transition to straight — announce once per straight stretch
-      lastHadTurnRef.current = false
-      // Only say "continue straight" if we're mid-navigation (not at very start)
-      if (spokenKeys.current.has('nav-started')) {
-        speak('Continue straight.')
+      return
+    }
+
+    if (turn?.distanceM <= EARLY_M && !state.early.has(key)) {
+      const following = followingTurn(turn, next)
+      if (speak(turnPrompt(turn, following, false))) {
+        state.early.add(key)
+        if (following) state.early.add(turnKey(following))
+      }
+      return
+    }
+
+    if (remainingDist <= 200) {
+      const threshold = remainingDist <= 100 ? 100 : 200
+      if (threshold < state.lastDistanceThreshold &&
+        speak(`You are ${Math.round(remainingDist)} meters from ${destinationName || 'your destination'}.`)) {
+        state.lastDistanceThreshold = threshold
+        return
       }
     }
-  }, [remainingPath, tracking, hasRoute, arrived, speak, speakOnce])
+
+    const straightM = turn?.distanceM ?? remainingDist
+    if (straightM >= LONG_STRAIGHT_M && Date.now() - state.straightAt >= STRAIGHT_REMINDER_MS) {
+      const ahead = turn ? 'the next turn' : destinationName || 'your destination'
+      if (speak(`Keep going straight. ${roundedDistance(straightM)} meters to ${ahead}.`)) {
+        state.straightAt = Date.now()
+      }
+    }
+  }, [arrived, destinationName, hasRoute, offRoute, remainingDist, settings.enabled, speak, speakIntro, tracking, turnPlan, turns])
+
+  const setEnabled = useCallback((enabled) => {
+    setSettings(value => ({ ...value, enabled }))
+    if (!enabled) cancel()
+    else if (hasRoute && !arrived) speakRaw('Voice guidance is on.', true)
+  }, [arrived, cancel, hasRoute, speakRaw])
+  const setVolume = useCallback((volume) => setSettings(value => ({ ...value, volume: Math.min(1, Math.max(0, volume)) })), [])
+  const setRate = useCallback((rate) => setSettings(value => ({ ...value, rate: Math.min(2, Math.max(0.5, rate)) })), [])
+  const setVoiceURI = useCallback((voiceURI) => setSettings(value => ({ ...value, voiceURI })), [])
+  const testVoice = useCallback(() => speakRaw('In 60 meters, turn left.', true), [speakRaw])
 
   return {
-    supported, settings,
-    setEnabled, setVolume, setRate,
-    testVoice, resetForNewRoute, announceNavigationStart,
-    speak, cancel,
+    supported, settings, voices, selectedVoiceURI: voice?.voiceURI ?? '',
+    setEnabled, setVolume, setRate, setVoiceURI,
+    testVoice, announceNavigationStart, speak, cancel,
   }
 }

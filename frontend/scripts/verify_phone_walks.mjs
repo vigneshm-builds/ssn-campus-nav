@@ -26,10 +26,10 @@ noisyWalk('Admin Block to Main Canteen, small phone', { from: ADMIN, to: 'Main C
 noisyWalk('Main Gate to Admin Block, landscape', { from: GATE, to: 'Admin Block', device: 'Pixel 5 landscape' }, 51, 8, 12)
 
 jobs.push(['Short trip announces the remaining distance once, even after rerouting', {
-  from: [12.751827, 80.197114], to: 'CSE Block', voice: true,
+  from: [12.750999, 80.19703], to: 'CSE Block', voice: true,
 }, async ({ page, at, arrived, offRoute, view }) => {
   const distances = () => page.evaluate(() => window.__spoken
-    .map(line => /^You are (\d+) meters from your destination\.$/.exec(line))
+    .map(line => /^You are (\d+) meters from CSE Block\.$/.exec(line))
     .filter(Boolean).map(match => Number(match[1])))
   const { path } = await view()
   const initialDistance = path.slice(1).reduce((sum, point, i) =>
@@ -38,7 +38,7 @@ jobs.push(['Short trip announces the remaining distance once, even after rerouti
   const initialCalls = await distances()
 
   // Three consecutive fixes away from the path trigger a reroute.
-  for (let i = 0; i < 3; i++) await at([12.75212, 80.19728], 8)
+  for (let i = 0; i < 3; i++) await at([12.750999, 80.19675], 8)
   assert.equal(await offRoute(), 1, 'Expected a reroute during the short trip')
   for (const point of every((await view()).path, 5)) {
     await at(point)
@@ -68,7 +68,80 @@ jobs.push(['A turn first seen farther away still gets an early instruction and a
   }
   const [early, confirm] = await turns()
   assert.match(early, /^In \d+ meters, .*left/i)
-  assert.match(confirm, /^(?:Turn|Bear) left (?:in \d+ meters|now)\./i)
+  assert.match(confirm, /^(?:Turn|Bear) left now(?:, then .*|)\./i)
+}])
+
+jobs.push(['Voice names the destination, checks in, and interrupts for the turn and arrival', {
+  from: GATE, to: 'CSE Block', voice: true,
+}, async ({ page, at, arrived, view }) => {
+  const { path } = await view()
+  const events = () => page.evaluate(() => window.__speechEvents)
+  let heldForTurn = false, heldForArrival = false
+  for (const point of every(path, 7)) {
+    const lines = (await events()).filter(event => event.text).map(event => event.text)
+    if (!heldForTurn && lines.some(line => /^In \d+ meters, .*left/i.test(line))) {
+      await page.evaluate(() => { window.speechSynthesis.speaking = true })
+      heldForTurn = true
+    }
+    if (!heldForArrival && metres(point, [path.at(-1).lat, path.at(-1).lng]) < 32) {
+      await page.evaluate(() => { window.speechSynthesis.speaking = true })
+      heldForArrival = true
+    }
+    await at(point, 10, 5000)
+    if (await arrived()) break
+  }
+  assert.equal(await arrived(), 1)
+  assert.ok(heldForTurn && heldForArrival, 'Expected both interruption conditions')
+  const output = await events()
+  assert.match(output.find(event => event.text)?.text, /^Starting directions to CSE Block\. Go straight for \d+ meters\.$/)
+  assert.ok(output.some(event => /^Keep going straight\. \d+ meters to the next turn\.$/.test(event.text)), 'Missing a long-straight reminder')
+  for (const pattern of [/^(Turn|Bear) left now/i, /^You have arrived at CSE Block\.$/]) {
+    const at = output.findIndex(event => pattern.test(event.text))
+    assert.ok(at > 0 && output[at - 1].cancel, `Expected immediate speech for ${pattern}`)
+  }
+  assert.equal(output.filter(event => /^You have arrived/.test(event.text)).length, 1)
+}])
+
+jobs.push(['Voice stays silent when disabled', {
+  from: [12.750999, 80.19703], to: 'CSE Block', voice: { enabled: false },
+}, async ({ page, at, arrived, view }) => {
+  for (const point of every((await view()).path, 5)) {
+    await at(point)
+    if (await arrived()) break
+  }
+  assert.equal(await arrived(), 1)
+  assert.deepEqual(await page.evaluate(() => window.__spoken), [])
+}])
+
+jobs.push(['Voice waits for a local voice and falls back from a missing saved choice', {
+  from: [12.750999, 80.19703], to: 'CSE Block',
+  voice: { voiceURI: 'removed', voices: [{ voiceURI: 'remote', lang: 'en-IN', localService: false }] },
+}, async ({ page, at, view }) => {
+  assert.deepEqual(await page.evaluate(() => window.__spoken), [])
+  await page.getByRole('button', { name: 'Drag or tap to resize navigation details' }).click()
+  await page.locator('.nav-bottom-sheet').getByRole('button', { name: 'Navigation Settings' }).click()
+  const picker = page.getByRole('combobox', { name: 'Voice', exact: true })
+  const test = page.getByRole('button', { name: 'Test Voice' })
+  assert.equal(await picker.isEnabled(), false)
+  assert.equal(await test.isEnabled(), false)
+  assert.equal(await page.getByText('No on-device voice is available yet.').isVisible(), true)
+
+  await page.evaluate(() => window.__changeVoices([
+    { voiceURI: 'local-us', name: 'English (US)', lang: 'en-US', localService: true },
+    { voiceURI: 'local-india', name: 'English (India)', lang: 'en_IN', localService: true },
+  ]))
+  await at(every((await view()).path, 5)[0])
+  const spoken = await page.evaluate(() => window.__speechEvents.filter(event => event.text))
+  assert.ok(spoken.length > 0)
+  assert.ok(spoken.every(event => event.voiceURI === 'local-india'))
+  assert.equal(await picker.inputValue(), '')
+  await picker.selectOption('local-us')
+  await test.click()
+  assert.deepEqual(await page.evaluate(() => {
+    const { text, voiceURI } = window.__speechEvents.at(-1)
+    const saved = JSON.parse(localStorage.getItem('ssn-nav-voice-settings-v2'))
+    return { text, voiceURI, savedVoice: saved.voiceURI }
+  }), { text: 'In 60 meters, turn left.', voiceURI: 'local-us', savedVoice: 'local-us' })
 }])
 
 function mockWakeLock() {
@@ -115,6 +188,23 @@ jobs.push(['Screen wake lock releases on arrival', {
   }
   assert.equal(await arrived(), 1)
   assert.deepEqual(await page.evaluate(() => window.__wakeLock.calls), ['screen', 'released'])
+}])
+
+jobs.push(['Navigation works when the browser refuses to keep the screen awake', {
+  from: [12.750999, 80.19703], to: 'CSE Block',
+  init: () => Object.defineProperty(navigator, 'wakeLock', { value: {
+    async request() {
+      window.__wakeLockRefused = true
+      throw new DOMException('Battery saver', 'NotAllowedError')
+    },
+  } }),
+}, async ({ page, at, arrived, view }) => {
+  assert.equal(await page.evaluate(() => window.__wakeLockRefused), true)
+  for (const point of every((await view()).path, 5)) {
+    await at(point)
+    if (await arrived()) break
+  }
+  assert.equal(await arrived(), 1)
 }])
 
 jobs.push(['Wrong turn gives a new route, with no internet', { from: SPINE, to: 'Admin Block' }, async ({ context, at, arrived, view }) => {

@@ -40,11 +40,30 @@ async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = fals
     await controlGps(context)
     if (init) await context.addInitScript(init)
     await context.addInitScript(() => localStorage.setItem('ssn-debug', '1'))
-    if (voice) await context.addInitScript(() => {
-      localStorage.setItem('ssn-nav-voice-settings-v2', JSON.stringify({ enabled: true, volume: 1, rate: 1 }))
+    if (voice) await context.addInitScript(({ enabled = true, voices, voiceURI = '' }) => {
+      localStorage.setItem('ssn-nav-voice-settings-v2', JSON.stringify({ enabled, volume: 1, rate: 1, voiceURI }))
       window.__spoken = []
-      Object.defineProperty(window, 'speechSynthesis', { value: { speak: words => window.__spoken.push(words.text), cancel() {} } })
-    })
+      window.__speechEvents = []
+      const synthesis = new EventTarget()
+      let available = voices ?? [{ voiceURI: 'local-en-IN', name: 'Local English (India)', lang: 'en-IN', localService: true }]
+      synthesis.getVoices = () => available
+      synthesis.speak = ({ text, voice }) => {
+        window.__spoken.push(text)
+        window.__speechEvents.push({ text, voiceURI: voice?.voiceURI, time: Date.now() })
+      }
+      synthesis.cancel = () => {
+        synthesis.speaking = false
+        window.__speechEvents.push({ cancel: true, time: Date.now() })
+      }
+      window.__changeVoices = list => {
+        available = list
+        synthesis.dispatchEvent(new Event('voiceschanged'))
+      }
+      Object.defineProperty(window, 'speechSynthesis', { value: synthesis })
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: class {
+        constructor(text) { this.text = text }
+      } })
+    }, voice === true ? {} : voice)
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(name + ': ' + error.message))
     page.setDefaultTimeout(10000)

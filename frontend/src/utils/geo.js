@@ -335,40 +335,128 @@ export function pointAtDistanceAlongPath(path, distanceM) {
   return { lat: last.lat, lng: last.lng }
 }
 
+const TURN_SAMPLE_M = 15
+const MIN_SHORT_APPROACH_M = 3
+const FORK_TOLERANCE_DEG = 10
+const edgeBearingsByGraph = new WeakMap()
+
+function heading(from, to) {
+  return bearing(from.lat, from.lng, to.lat, to.lng)
+}
+
+function sampleTurnSide(path, index, step) {
+  let point = path[index], distanceM = 0, junction = null
+  for (let i = index + step; i >= 0 && i < path.length; i += step) {
+    const next = path[i]
+    const length = haversine(point.lat, point.lng, next.lat, next.lng)
+    if (distanceM + length >= TURN_SAMPLE_M) {
+      const fraction = (TURN_SAMPLE_M - distanceM) / length
+      point = {
+        lat: point.lat + fraction * (next.lat - point.lat),
+        lng: point.lng + fraction * (next.lng - point.lng),
+      }
+      return { point, distanceM: TURN_SAMPLE_M, junction }
+    }
+    point = next
+    distanceM += length
+    if (next.junction === true && !junction) junction = { point, index: i, distanceM }
+  }
+  return { point, distanceM, junction }
+}
+
+function graphEdgeBearings(graph) {
+  if (edgeBearingsByGraph.has(graph)) return edgeBearingsByGraph.get(graph)
+  const byOrigin = new Map()
+  function add(from, to, path) {
+    const start = path[0]
+    const end = pointAtDistanceAlongPath(path, TURN_SAMPLE_M)
+    if (!start || !end || haversine(start.lat, start.lng, end.lat, end.lng) < 0.1) return
+    if (!byOrigin.has(from)) byOrigin.set(from, [])
+    byOrigin.get(from).push({ to, heading: heading(start, end) })
+  }
+  for (const edge of graph.edges ?? []) {
+    add(edge.from, edge.to, edge.path)
+    add(edge.to, edge.from, [...edge.path].reverse())
+  }
+  edgeBearingsByGraph.set(graph, byOrigin)
+  return byOrigin
+}
+
+function pathNodeId(path, index, step) {
+  for (let i = index + step; i >= 0 && i < path.length; i += step) {
+    if (path[i].id != null) return path[i].id
+  }
+  return null
+}
+
+function turnDirection(diff) {
+  const angle = Math.abs(diff)
+  if (angle >= UTURN_THRESHOLD_DEG) return 'u-turn'
+  const side = diff > 0 ? 'right' : 'left'
+  return angle >= SLIGHT_THRESHOLD_DEG ? side : `slight ${side}`
+}
+
 /**
- * Presentation-only helper for the "Fully Expanded" nav sheet tier — lists
- * every meaningful turn along the REMAINING route, not just the next one.
- * Same bearing-diff detection AND the same graph-confirmation gate as
- * computeUpcomingTurn (see its docstring) — a point the backend didn't
- * mark `junction: true` is skipped here too, so this list and the
- * next-turn/voice guidance never disagree about what counts as a turn.
- * Does not feed voice guidance, the GPS off-route check, or routing in
- * any way — it's a read-only summary of the path array already computed
- * by the router.
+ * Plan every turn against the whole route. Distance is measured from its
+ * origin, so guidance can subtract progress without measuring a bend again.
+ * The graph supplies the choices a walker sees at gentle forks.
+ *
+ * Without a graph, retain the adjacent-point calculation for callers that
+ * only have a remaining path.
  */
-export function computeAllTurns(path) {
+export function computeAllTurns(path, graph) {
   if (!path || path.length < 3) return []
   const turns = []
+  const candidates = new Map()
   let cumulative = 0
   for (let i = 1; i < path.length - 1; i++) {
-    const segLen = haversine(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng)
+    const point = path[i]
+    const segLen = haversine(path[i - 1].lat, path[i - 1].lng, point.lat, point.lng)
     cumulative += segLen
-    // See computeUpcomingTurn's comment above for why a near-zero-length
-    // incoming segment must be skipped rather than treated as a real turn.
-    if (segLen < 0.1) continue
-    if (path[i].junction !== true) continue
-    const bearingIn  = bearing(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng)
-    const bearingOut = bearing(path[i].lat, path[i].lng, path[i + 1].lat, path[i + 1].lng)
-    const diff    = angleDiff(bearingIn, bearingOut)
-    const absDiff = Math.abs(diff)
-    if (absDiff >= STRAIGHT_THRESHOLD_DEG) {
-      const isRight = diff > 0
-      let direction
-      if (absDiff >= UTURN_THRESHOLD_DEG) direction = 'u-turn'
-      else if (absDiff >= SLIGHT_THRESHOLD_DEG) direction = isRight ? 'right' : 'left'
-      else direction = isRight ? 'slight right' : 'slight left'
-      turns.push({ distanceM: Math.round(cumulative), direction, turnIndex: i, lat: path[i].lat, lng: path[i].lng })
+    if (point.junction !== true) continue
+    const turn = { distanceM: Math.round(cumulative), turnIndex: i, lat: point.lat, lng: point.lng }
+    if (!graph) {
+      if (segLen < 0.1) continue
+      const diff = angleDiff(heading(path[i - 1], point), heading(point, path[i + 1]))
+      if (Math.abs(diff) >= STRAIGHT_THRESHOLD_DEG) turns.push({ ...turn, direction: turnDirection(diff) })
+      continue
     }
+
+    const before = sampleTurnSide(path, i, -1), after = sampleTurnSide(path, i, 1)
+    if (before.distanceM < 0.1 || after.distanceM < 0.1) continue
+    const approach = heading(before.point, point)
+    const diff = angleDiff(approach, heading(point, after.point))
+    const nearBefore = before.junction ?? before, nearAfter = after.junction ?? after
+    const shortDiff = nearBefore.distanceM >= MIN_SHORT_APPROACH_M && nearAfter.distanceM >= MIN_SHORT_APPROACH_M
+      ? angleDiff(heading(nearBefore.point, point), heading(point, nearAfter.point))
+      : 0
+    candidates.set(i, {
+      turn: { ...turn, junctionId: point.id }, approach, diff, shortDiff,
+      neighbors: [before.junction?.index, after.junction?.index],
+    })
+  }
+  if (!graph) return turns
+
+  const bearings = graphEdgeBearings(graph)
+  for (const [i, { turn, approach, diff, shortDiff, neighbors }] of candidates) {
+    // Two nearby corners may disappear into a single bend when the samples
+    // reach across both. Keep the individual turns if both legs bend sharply.
+    const closeCorners = Math.abs(shortDiff) >= SLIGHT_THRESHOLD_DEG && neighbors.some(index => {
+      const other = candidates.get(index)
+      return other && Math.abs(other.shortDiff) >= SLIGHT_THRESHOLD_DEG
+    })
+    const measured = closeCorners ? shortDiff : diff
+    const angle = Math.abs(measured)
+    if (angle < STRAIGHT_THRESHOLD_DEG) continue
+    if (angle < SLIGHT_THRESHOLD_DEG) {
+      const taken = pathNodeId(path, i, 1), incoming = pathNodeId(path, i, -1)
+      const choices = bearings.get(turn.junctionId) ?? []
+      const limit = Math.min(SLIGHT_THRESHOLD_DEG, angle + FORK_TOLERANCE_DEG)
+      const fork = choices.some(choice => choice.to !== taken && choice.to !== incoming &&
+        Math.abs(angleDiff(approach, choice.heading)) <= limit)
+      if (!fork) continue
+    }
+    turns.push({ ...turn, direction: turnDirection(measured), angleDeg: angle })
   }
   return turns
 }

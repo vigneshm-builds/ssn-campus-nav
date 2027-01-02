@@ -35,7 +35,8 @@ import { useCompassHeading } from '../hooks/useCompassHeading'
 import { useNavCamera, circDiff } from '../hooks/useNavCamera'
 import { useElementHeightVar } from '../hooks/useElementHeightVar'
 import { landmarksAlongPath } from '../utils/facilities'
-import { computeUpcomingTurn, computeAllTurns, haversine, isAtDestination } from '../utils/geo'
+import { computeAllTurns, haversine, isAtDestination, pathLength } from '../utils/geo'
+import { currentGraph } from '../routing/graphData'
 import { campusDay, campusTime } from '../utils/campusDate'
 import { categoryKey, displayLocationName } from '../constants'
 import { useDraggableSheet } from '../hooks/useDraggableSheet'
@@ -44,6 +45,14 @@ import { foodMenus } from '../data/foodMenus'
 import { track } from '../analytics/analyticsClient'
 
 const SHEET_HEIGHT = 38
+const EMPTY_TURNS = []
+const turnPlans = new WeakMap()
+
+function planRouteTurns(path) {
+  if (!path?.length) return EMPTY_TURNS
+  if (!turnPlans.has(path)) turnPlans.set(path, computeAllTurns(path, currentGraph()))
+  return turnPlans.get(path)
+}
 const CONTROL_GAP = 8
 const ENTRY_ID     = 'main-gate'
 
@@ -185,11 +194,28 @@ export default function Home() {
     speed, gpsCourse,
   } = useLocationContext()
   const navEventInfo = navDestination?.eventInfo
+  const destName = useMemo(() => {
+    if (previewLoc) return displayLocationName(previewLoc)
+    const place = navDestination?.id && locations.find(location => location.id === navDestination.id)
+    return place ? displayLocationName(place) : navEventInfo?.building ?? null
+  }, [previewLoc, navDestination, locations, navEventInfo])
+  const turnPlan = planRouteTurns(fullPath)
+  const routeLength = useMemo(() => pathLength(fullPath ?? []), [fullPath])
+  const allTurns = useMemo(() => {
+    if (!navMode || remainingDist == null) return EMPTY_TURNS
+    const travelled = Math.max(0, routeLength - remainingDist)
+    return turnPlan
+      .map(turn => ({ ...turn, distanceM: Math.round(turn.distanceM - travelled) }))
+      .filter(turn => turn.distanceM >= 0)
+  }, [navMode, remainingDist, routeLength, turnPlan])
 
   const atDestination = Boolean(navMode && tracking && !acquiringGps && position &&
     isAtDestination(position.lat, position.lng, navDestination, remainingDist, accuracy))
   useNavigationWakeLock(navMode && hasRoute && !arrived && !atDestination)
-  const voice = useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingPath, offRoute, arrived: arrived || atDestination })
+  const voice = useVoiceGuidance({
+    tracking: navMode && tracking, hasRoute, remainingDist, turns: allTurns, turnPlan, offRoute,
+    arrived: arrived || atDestination, destinationName: destName,
+  })
 
   // ── Phase 4.2.2 — Draggable nav bottom sheet (3 snap points) ───────────
   // Peeks are in px of sheet visible above the viewport bottom edge.
@@ -456,10 +482,7 @@ export default function Home() {
   // its old spot further down — Priority 2 (Phase 4.2.6)'s cooldown-bypass
   // logic in useNavCamera needs nextTurn.distanceM to know when a turn is
   // imminent, so this has to run before that hook is called.
-  const nextTurn = useMemo(() => {
-    if (!navMode || !remainingPath?.length) return null
-    return computeUpcomingTurn(remainingPath)
-  }, [navMode, remainingPath])
+  const nextTurn = allTurns[0]?.distanceM <= 300 ? allTurns[0] : null
   const { smoothedHeading, mapHeading } = useNavCamera(rawHeading, navCameraActive, {
     gpsCourse, speed, nextTurnDist: nextTurn?.distanceM ?? null,
   })
@@ -493,9 +516,6 @@ export default function Home() {
     return { icon: 'check', text: 'Navigation Ready' }
   }, [navMode, gpsPermissionDenied, position, accuracy, headingUp, rawHeading, gpsCourse, compassSupported, compassNeedsPermission, compassPermissionState])
 
-  // Reset voice dedup on recalculation — pass remainingPath so a turn that's
-  // still the immediate upcoming one after the reroute isn't re-announced
-  // (see useVoiceGuidance.js resetForNewRoute for the full reasoning).
   const prevRecalcVersionRef = useRef(recalcVersion)
   const [routeUpdated, setRouteUpdated] = useState(false)
   useEffect(() => {
@@ -503,18 +523,15 @@ export default function Home() {
     const timer = setTimeout(() => setRouteUpdated(false), 5000)
     return () => clearTimeout(timer)
   }, [routeUpdated, recalcVersion])
-  const remainingPathRef = useRef(remainingPath)
-  remainingPathRef.current = remainingPath
   useEffect(() => {
     if (recalcVersion !== prevRecalcVersionRef.current) {
       prevRecalcVersionRef.current = recalcVersion
-      voice.resetForNewRoute(remainingPathRef.current)
       // Rerouting is instant, so offRoute never stays on long enough to announce.
       voice.speak('Route updated. Follow the new path.')
       setRouteUpdated(true)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recalcVersion, voice.resetForNewRoute])
+  }, [recalcVersion])
 
   // Restore a route that is still active when returning to the map, even without GPS.
   const voiceRef = useRef(null)
@@ -523,8 +540,8 @@ export default function Home() {
     if (hasRoute) {
       setNavMode(true)
       setFollowUser(autoRecenter)
-      const announcement = setTimeout(() => voiceRef.current?.announceNavigationStart(), 300)
-      return () => clearTimeout(announcement)
+      const name = routerLocation.state?.voiceTripName
+      if (name) voice.announceNavigationStart(name, remainingDist, turnPlan)
     }
     // only on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -727,16 +744,6 @@ export default function Home() {
   const refLat = position?.lat ?? mainGateLoc?.lat ?? null
   const refLng = position?.lng ?? mainGateLoc?.lng ?? null
 
-  // Destination name for nav UI
-  const destName = useMemo(() => {
-    if (previewLoc) return displayLocationName(previewLoc)
-    if (navDestination?.id) {
-      const loc = locations.find(l => l.id === navDestination.id)
-      return loc ? displayLocationName(loc) : null
-    }
-    return null
-  }, [previewLoc, navDestination, locations])
-
   // Phase 4.2.2 — full location object for the active nav destination
   // (navDestination from useLocationContext only carries {id, lat, lng} —
   // enough for GPS tracking, not enough for category/department/etc).
@@ -744,14 +751,6 @@ export default function Home() {
     if (!navDestination?.id) return null
     return locations.find(l => l.id === navDestination.id) || null
   }, [navDestination, locations])
-
-  // Phase 4.2.2 — full turn-by-turn list for the "Fully Expanded" sheet
-  // tier. Display-only derivative of the same remainingPath GPS already
-  // tracks; does not feed guidance/voice/off-route logic.
-  const allTurns = useMemo(() => {
-    if (!navMode || !remainingPath?.length) return []
-    return computeAllTurns(remainingPath)
-  }, [navMode, remainingPath])
 
   const turnLandmark = useMemo(() => {
     if (!nextTurn || !locations.length) return null
@@ -842,11 +841,10 @@ export default function Home() {
       return
     }
     previewRequestIdRef.current++ // invalidate any preview fetch still in flight
-    voice.resetForNewRoute()
     setRoute(route, previewLoc.lat, previewLoc.lng, previewLoc.id, null, routeFromFallbackRef.current)
     setRouteWarning(route.warning || null)
     setRouteDist(route.distance_m)
-    voice.announceNavigationStart()
+    voice.announceNavigationStart(displayLocationName(previewLoc), route.distance_m, planRouteTurns(route.path))
     if (!tracking) startTracking()
     setFollowUser(autoRecenter)
     setPreviewActive(false)

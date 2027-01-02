@@ -64,7 +64,11 @@ export default function NavSettingsPanel({
 }) {
   if (!open) return null
 
-  const { settings, setEnabled, setVolume, setRate, testVoice, supported } = voice
+  const {
+    settings, setEnabled, setVolume, setRate, testVoice, supported,
+    voices, selectedVoiceURI, setVoiceURI,
+  } = voice
+  const voiceChoice = voices.some(option => option.voiceURI === settings.voiceURI) ? settings.voiceURI : ''
 
   return (
     <div className="voice-settings-overlay" onClick={onClose}>
@@ -134,6 +138,11 @@ export default function NavSettingsPanel({
             <Icon name="warning" size={16} /> Your browser doesn't support speech synthesis. Voice guidance is unavailable.
           </p>
         )}
+        {supported && voices.length === 0 && (
+          <p className="voice-settings-warning">
+            <Icon name="warning" size={16} /> No on-device voice is available yet.
+          </p>
+        )}
 
         <div className="voice-settings-row voice-toggle-row">
           <span>Enable voice</span>
@@ -144,6 +153,21 @@ export default function NavSettingsPanel({
             onChange={e => setEnabled(e.target.checked)}
           />
         </div>
+
+        <label className="voice-settings-row">
+          <span>Voice</span>
+          <select
+            className="voice-settings-picker"
+            value={voiceChoice}
+            disabled={!supported || voices.length === 0}
+            onChange={e => setVoiceURI(e.target.value)}
+          >
+            <option value="">Automatic</option>
+            {voices.map(option => (
+              <option key={option.voiceURI} value={option.voiceURI}>{option.name} ({option.lang})</option>
+            ))}
+          </select>
+        </label>
 
         <div className="voice-settings-row">
           <span>Volume</span>
@@ -168,7 +192,7 @@ export default function NavSettingsPanel({
         <button
           className="voice-test-btn"
           onClick={testVoice}
-          disabled={!supported}
+          disabled={!supported || !selectedVoiceURI}
         >
           <Icon name="sound" size={16} /> Test Voice
         </button>
