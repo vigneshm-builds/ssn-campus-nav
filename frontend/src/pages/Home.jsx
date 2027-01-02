@@ -175,7 +175,7 @@ export default function Home() {
     remainingPath, remainingDist, liveEta,
     guidance, offRoute, hasRoute,
     fullPath, fullDistance, fullEta, recalculating, recalcVersion,
-    destination: navDestination, closureStop,
+    destination: navDestination, closureDetour, closureStop,
     start: startTracking, stop: stopTracking,
     setRoute, clearRoute: clearGpsRoute,
     // Priority 2 (Phase 4.2.4) — GPS course-over-ground + speed, fed into
@@ -841,7 +841,7 @@ export default function Home() {
     }
     previewRequestIdRef.current++ // invalidate any preview fetch still in flight
     voice.resetForNewRoute()
-    setRoute(route.path, previewLoc.lat, previewLoc.lng, previewLoc.id, null, routeFromFallbackRef.current)
+    setRoute(route, previewLoc.lat, previewLoc.lng, previewLoc.id, null, routeFromFallbackRef.current)
     setRouteWarning(route.warning || null)
     setRouteDist(route.distance_m)
     voice.announceNavigationStart()
@@ -928,7 +928,7 @@ export default function Home() {
         // Only push into the live GPS-tracked route if navigation is
         // actually underway — during the preview step there's no live
         // route yet to update, just the preview numbers above.
-        if (navMode) setRoute(r.path, destination.lat, destination.lng, destination.id, destination.eventInfo)
+        if (navMode) setRoute(r, destination.lat, destination.lng, destination.id, destination.eventInfo)
       } catch {
         // Keep the existing (fallback) route rather than surface an error
         // for a correction the user didn't explicitly ask for.
@@ -1406,7 +1406,7 @@ export default function Home() {
               {turnLandmark && (
                 <div className="nav-turn-landmark">Near {turnLandmark.name}</div>
               )}
-              {roadSegments.some(s => s.closed) && (
+              {closureDetour && (
                 <div className="nav-turn-landmark" role="status">Road closure · following an open route</div>
               )}
               {destName && (

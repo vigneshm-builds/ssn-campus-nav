@@ -183,6 +183,7 @@ export function LocationProvider({ children }) {
   const [fullEta, setFullEta]             = useState(null)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcVersion, setRecalcVersion] = useState(0)
+  const [closureDetour, setClosureDetour] = useState(false)
   const [closureStop, setClosureStop] = useState(null)
   const [activeDestination, setActiveDestination] = useState(null) // state mirror of destRef, safe to read during render
 
@@ -326,6 +327,7 @@ export function LocationProvider({ children }) {
       setFullPath(r.path)
       setFullDistance(r.distance_m)
       setFullEta(r.eta_minutes)
+      setClosureDetour(Boolean(r.warning))
       setRecalcVersion((v) => v + 1)
       offRouteRef.current = false
       setOffRoute(false)
@@ -754,15 +756,18 @@ export function LocationProvider({ children }) {
     setFullPath(null)
     setFullDistance(null)
     setFullEta(null)
+    setClosureDetour(false)
     setRecalculating(false)
   }, [stopRealWatch, stopAutoWalkInternal, showGuidance])
 
-  const setRoute = useCallback((path, destLat, destLng, destId, eventInfo = null, fromGate = false) => {
+  const setRoute = useCallback((route, destLat, destLng, destId, eventInfo = null, fromGate = false) => {
     // Protect the route synchronously, before React effects/GPS permission.
     window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: true } }))
     stopAutoWalkInternal()
     setClosureStop(null)
+    setClosureDetour(Boolean(route.warning))
     pendingArrivalRef.current = false
+    const { path } = route
     routeRef.current  = path
     destRef.current   = { lat: destLat, lng: destLng, id: destId ?? null, eventInfo, fromGate }
     lastSnappedNodeRef.current = null
@@ -807,6 +812,7 @@ export function LocationProvider({ children }) {
     setFullPath(null)
     setFullDistance(null)
     setFullEta(null)
+    setClosureDetour(false)
     setRecalculating(false)
   }, [stopAutoWalkInternal, showGuidance])
 
@@ -821,7 +827,7 @@ export function LocationProvider({ children }) {
         ? getVisitorRouteSync(position.lat, position.lng, dest.id, accuracy) : null
       route = live ?? getRouteSync('main-gate', dest.id)
       if (!route.blocked) {
-        setRoute(route.path, dest.lat, dest.lng, dest.id, dest.eventInfo, !live)
+        setRoute(route, dest.lat, dest.lng, dest.id, dest.eventInfo, !live)
         setRecalcVersion(n => n + 1)
         return
       }
@@ -967,7 +973,7 @@ export function LocationProvider({ children }) {
     // Feature 1 — automatic recalculation
     fullPath, fullDistance, fullEta,
     recalculating, recalcVersion,
-    destination: activeDestination, closureStop,
+    destination: activeDestination, closureDetour, closureStop,
 
     // dev-mode additions
     devModeAvailable,
@@ -986,7 +992,7 @@ export function LocationProvider({ children }) {
     position, accuracy, acquiringGps, tracking, error,
     permissionDenied, remainingPath, remainingDist, liveEta, guidance, offRoute,
     start, stop, setRoute, clearRoute, speed, gpsCourse,
-    fullPath, fullDistance, fullEta, recalculating, recalcVersion, activeDestination, closureStop,
+    fullPath, fullDistance, fullEta, recalculating, recalcVersion, activeDestination, closureDetour, closureStop,
     devModeAvailable, useSimulatedGPS, simPosition, hasRoute, autoWalking,
     toggleSimulatedGPS, moveSim, setSimLatLng, startAutoWalk, stopAutoWalk,
     goOffRoute, resetToActualGPS,

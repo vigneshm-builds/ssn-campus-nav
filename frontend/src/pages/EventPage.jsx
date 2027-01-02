@@ -186,7 +186,7 @@ export default function EventPage() {
       building: event.building     || (event.location ? displayLocationName(event.location) : null),
       name:     event.name,
     }
-    setRoute(routePreview.route.path, lat, lng, id, eventInfo, routePreview.fromGate)
+    setRoute(routePreview.route, lat, lng, id, eventInfo, routePreview.fromGate)
     if (!tracking) startTracking()
     navigate('/')
   }, [routePreview, event, voice, setRoute, tracking, startTracking, navigate])
