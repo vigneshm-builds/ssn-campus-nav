@@ -60,6 +60,7 @@ export function useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingP
   const supported = typeof window !== 'undefined' && 'speechSynthesis' in window
 
   const spokenKeys      = useRef(new Set())
+  const lastDistanceThreshold = useRef(Infinity)
   const offRouteSpoken  = useRef(false)
   const lastHadTurnRef  = useRef(null)
   const settingsRef     = useRef(settings)
@@ -131,6 +132,7 @@ export function useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingP
   }, [])
 
   const announceNavigationStart = useCallback(() => {
+    lastDistanceThreshold.current = Infinity
     speakOnce('nav-started', 'Navigation started. Follow the highlighted path.')
   }, [speakOnce])
 
@@ -142,12 +144,14 @@ export function useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingP
   const setVolume  = useCallback((volume)  => setSettings(s => ({ ...s, volume: Math.min(1, Math.max(0, volume)) })), [])
   const setRate    = useCallback((rate)    => setSettings(s => ({ ...s, rate: Math.min(2, Math.max(0.5, rate)) })), [])
 
-  // Distance-based destination announcements
+  // Keep destination milestones for the whole trip, even after rerouting.
   useEffect(() => {
-    if (!tracking || !hasRoute || arrived || offRoute || remainingDist == null) return
-    if (remainingDist <= 200) speakOnce('dist-200', 'You are 200 meters from your destination.')
-    if (remainingDist <= 100) speakOnce('dist-100', 'You are 100 meters from your destination.')
-  }, [tracking, hasRoute, remainingDist, offRoute, arrived, speakOnce])
+    if (!tracking || !hasRoute || arrived || offRoute || remainingDist == null || remainingDist > 200) return
+    const threshold = remainingDist <= 100 ? 100 : 200
+    if (threshold >= lastDistanceThreshold.current) return
+    lastDistanceThreshold.current = threshold
+    speak(`You are ${Math.round(remainingDist)} meters from your destination.`)
+  }, [tracking, hasRoute, remainingDist, offRoute, arrived, speak])
 
   useEffect(() => {
     if (!arrived) return

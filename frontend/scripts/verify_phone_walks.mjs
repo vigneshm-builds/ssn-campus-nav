@@ -25,6 +25,31 @@ noisyWalk('Main Gate to Central Library, poor GPS', { from: GATE, to: 'Central L
 noisyWalk('Admin Block to Main Canteen, small phone', { from: ADMIN, to: 'Main Canteen', device: 'iPhone SE' }, 37, 8, 12)
 noisyWalk('Main Gate to Admin Block, landscape', { from: GATE, to: 'Admin Block', device: 'Pixel 5 landscape' }, 51, 8, 12)
 
+jobs.push(['Short trip announces the remaining distance once, even after rerouting', {
+  from: [12.751827, 80.197114], to: 'CSE Block', voice: true,
+}, async ({ page, at, arrived, offRoute, view }) => {
+  const distances = () => page.evaluate(() => window.__spoken
+    .map(line => /^You are (\d+) meters from your destination\.$/.exec(line))
+    .filter(Boolean).map(match => Number(match[1])))
+  const { path } = await view()
+  const initialDistance = path.slice(1).reduce((sum, point, i) =>
+    sum + metres([path[i].lat, path[i].lng], [point.lat, point.lng]), 0)
+  assert.ok(initialDistance > 50 && initialDistance < 95, `Expected a short trip, got ${initialDistance} m`)
+  const initialCalls = await distances()
+
+  // Three consecutive fixes away from the path trigger a reroute.
+  for (let i = 0; i < 3; i++) await at([12.75212, 80.19728], 8)
+  assert.equal(await offRoute(), 1, 'Expected a reroute during the short trip')
+  for (const point of every((await view()).path, 5)) {
+    await at(point)
+    if (await arrived()) break
+  }
+  assert.equal(await arrived(), 1, 'The rerouted walk did not arrive')
+  assert.equal(initialCalls.length, 1, `Expected one distance at the start, heard ${initialCalls.join(', ')}`)
+  assert.ok(Math.abs(initialCalls[0] - initialDistance) <= 5, `Heard ${initialCalls[0]} m with ${initialDistance} m remaining`)
+  assert.deepEqual(await distances(), initialCalls, 'A reroute repeated a destination distance')
+}])
+
 jobs.push(['Wrong turn gives a new route, with no internet', { from: SPINE, to: 'Admin Block' }, async ({ context, at, arrived, view }) => {
   await context.setOffline(true)
   const first = await view()
