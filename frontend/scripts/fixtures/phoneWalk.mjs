@@ -34,10 +34,11 @@ export const noise = (seed, size) => {
   }
 }
 
-async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = false }, test) {
+async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = false, init }, test) {
   const context = await browser.newContext({ ...devices[device], ...(viewport && { viewport }), permissions: ['geolocation'], serviceWorkers: 'block', reducedMotion: 'reduce' })
   try {
     await controlGps(context)
+    if (init) await context.addInitScript(init)
     await context.addInitScript(() => localStorage.setItem('ssn-debug', '1'))
     if (voice) await context.addInitScript(() => {
       localStorage.setItem('ssn-nav-voice-settings-v2', JSON.stringify({ enabled: true, volume: 1, rate: 1 }))

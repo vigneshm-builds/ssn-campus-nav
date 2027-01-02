@@ -71,6 +71,52 @@ jobs.push(['A turn first seen farther away still gets an early instruction and a
   assert.match(confirm, /^(?:Turn|Bear) left (?:in \d+ meters|now)\./i)
 }])
 
+function mockWakeLock() {
+  const calls = []
+  let current
+  window.__wakeLock = { calls, hidden(value) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' })
+    if (value && current) current.released = true
+    document.dispatchEvent(new Event('visibilitychange'))
+  } }
+  Object.defineProperty(navigator, 'wakeLock', { value: {
+    async request(type) {
+      calls.push(type)
+      current = {
+        released: false,
+        async release() { this.released = true; calls.push('released') },
+      }
+      return current
+    },
+  } })
+}
+
+jobs.push(['Screen wake lock starts, resumes and releases on Exit', {
+  from: GATE, to: 'CSE Block', init: mockWakeLock,
+}, async ({ page }) => {
+  const calls = () => page.evaluate(() => window.__wakeLock.calls)
+  assert.deepEqual(await calls(), ['screen'])
+  await page.evaluate(() => window.__wakeLock.hidden(true))
+  assert.deepEqual(await calls(), ['screen'])
+  await page.evaluate(() => window.__wakeLock.hidden(false))
+  await page.waitForFunction(() => window.__wakeLock.calls.length === 2)
+  await page.getByRole('button', { name: 'Exit navigation' }).click()
+  await page.waitForFunction(() => window.__wakeLock.calls.includes('released'))
+  await page.evaluate(() => window.__wakeLock.hidden(false))
+  assert.deepEqual(await calls(), ['screen', 'screen', 'released'])
+}])
+
+jobs.push(['Screen wake lock releases on arrival', {
+  from: [12.751827, 80.197114], to: 'CSE Block', init: mockWakeLock,
+}, async ({ page, at, arrived, view }) => {
+  for (const point of every((await view()).path, 5)) {
+    await at(point)
+    if (await arrived()) break
+  }
+  assert.equal(await arrived(), 1)
+  assert.deepEqual(await page.evaluate(() => window.__wakeLock.calls), ['screen', 'released'])
+}])
+
 jobs.push(['Wrong turn gives a new route, with no internet', { from: SPINE, to: 'Admin Block' }, async ({ context, at, arrived, view }) => {
   await context.setOffline(true)
   const first = await view()

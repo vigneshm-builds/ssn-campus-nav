@@ -30,6 +30,7 @@ import NavSettingsPanel from '../components/NavSettingsPanel'
 import { getLocations, searchLocations, getRoute, getRouteSync, getVisitorRoute, getVisitorRouteSync, getRoadSegments, getEvents } from '../api'
 import { useLocationContext } from '../context/LocationContext'
 import { useVoiceGuidance } from '../hooks/useVoiceGuidance'
+import { useNavigationWakeLock } from '../hooks/useNavigationWakeLock'
 import { useCompassHeading } from '../hooks/useCompassHeading'
 import { useNavCamera, circDiff } from '../hooks/useNavCamera'
 import { useElementHeightVar } from '../hooks/useElementHeightVar'
@@ -187,6 +188,7 @@ export default function Home() {
 
   const atDestination = Boolean(navMode && tracking && !acquiringGps && position &&
     isAtDestination(position.lat, position.lng, navDestination, remainingDist, accuracy))
+  useNavigationWakeLock(navMode && hasRoute && !arrived && !atDestination)
   const voice = useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingPath, offRoute, arrived: arrived || atDestination })
 
   // ── Phase 4.2.2 — Draggable nav bottom sheet (3 snap points) ───────────
