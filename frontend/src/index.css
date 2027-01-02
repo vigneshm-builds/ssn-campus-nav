@@ -1307,6 +1307,24 @@ button.location-name:focus-visible::after { outline: 2px solid var(--brand); out
   font-size: 0.9rem;
 }
 
+.page-not-found {
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px max(16px, var(--safe-r)) 24px max(16px, var(--safe-l));
+  text-align: center;
+}
+.page-not-found-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px 20px;
+  margin-top: 16px;
+}
+.page-not-found-links a {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
 /* ---------- Schedule / events pages ---------- */
 /* P2: scroll container ensures full scroll on mobile (no clipped cards) */
 .schedule-scroll-container {

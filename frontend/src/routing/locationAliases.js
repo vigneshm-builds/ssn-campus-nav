@@ -1,0 +1,23 @@
+// Common names shared by map search and Ask Campus.
+export const locationAliases = {
+  'admin-block': ['admin', 'admin office', 'principal office', 'reception', 'main block'],
+  'biomed-block': ['bme', 'biomedical', 'biomedical engineering', 'biomedical block'],
+  'chemical-block': ['chemical', 'chemical engineering'],
+  'cdc-block': ['cdc', 'cdc block', 'placement', 'placement cell'],
+  'central-library': ['library'],
+  'cse-block': ['cse', 'computer science', 'computer science engineering'],
+  'it-block': ['it', 'information technology'],
+  'ece-block': ['ece', 'electronics and communication'],
+  'eee-block': ['eee', 'electrical engineering'],
+  'girls-hostel': ['girls hostel', 'ladies hostel', 'womens hostel'],
+  'boys-hostel-gate': ['boys hostel', 'mens hostel', 'gents hostel'],
+  'boys-hostel-office': ['boys hostel', 'mens hostel', 'gents hostel'],
+  'main-gate': ['entrance', 'main entrance'],
+  'mech-block': ['mech', 'mechanical'],
+  'medical-center': ['dispensary', 'medical centre'],
+  'mini-hall-1': ['mini hall', 'mini audi'],
+  'open-air-theatre': ['oat', 'open air theater'],
+  'snu-academic': ['snu'],
+  'tcs-auditorium': ['auditorium', 'main audi'],
+  'food-snowcube': ['snowcube'],
+}

@@ -34,16 +34,36 @@ export const noise = (seed, size) => {
   }
 }
 
-async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = false }, test) {
+async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = false, init, eventPath }, test) {
   const context = await browser.newContext({ ...devices[device], ...(viewport && { viewport }), permissions: ['geolocation'], serviceWorkers: 'block', reducedMotion: 'reduce' })
   try {
     await controlGps(context)
+    if (init) await context.addInitScript(init)
     await context.addInitScript(() => localStorage.setItem('ssn-debug', '1'))
-    if (voice) await context.addInitScript(() => {
-      localStorage.setItem('ssn-nav-voice-settings-v2', JSON.stringify({ enabled: true, volume: 1, rate: 1 }))
+    if (voice) await context.addInitScript(({ enabled = true, voices, voiceURI = '' }) => {
+      localStorage.setItem('ssn-nav-voice-settings-v2', JSON.stringify({ enabled, volume: 1, rate: 1, voiceURI }))
       window.__spoken = []
-      Object.defineProperty(window, 'speechSynthesis', { value: { speak: words => window.__spoken.push(words.text), cancel() {} } })
-    })
+      window.__speechEvents = []
+      const synthesis = new EventTarget()
+      let available = voices ?? [{ voiceURI: 'local-en-IN', name: 'Local English (India)', lang: 'en-IN', localService: true }]
+      synthesis.getVoices = () => available
+      synthesis.speak = ({ text, voice }) => {
+        window.__spoken.push(text)
+        window.__speechEvents.push({ text, voiceURI: voice?.voiceURI, time: Date.now() })
+      }
+      synthesis.cancel = () => {
+        synthesis.speaking = false
+        window.__speechEvents.push({ cancel: true, time: Date.now() })
+      }
+      window.__changeVoices = list => {
+        available = list
+        synthesis.dispatchEvent(new Event('voiceschanged'))
+      }
+      Object.defineProperty(window, 'speechSynthesis', { value: synthesis })
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: class {
+        constructor(text) { this.text = text }
+      } })
+    }, voice === true ? {} : voice)
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(name + ': ' + error.message))
     page.setDefaultTimeout(10000)
@@ -52,14 +72,21 @@ async function walk(name, { from, to, device = 'Pixel 5', viewport, voice = fals
     const search = page.getByRole('textbox', { name: 'Search campus' })
     await search.waitFor()
     await startTracking(page)
-    await fix(page, from, 8)
-    await search.fill(to)
-    await search.press('Enter')
-    // An exact name wins, so "Sports Complex" does not open "Sports Complex & Ground".
-    const exact = page.locator('.location-card').filter({ has: page.getByText(to, { exact: true }) })
-    const card = await exact.count() ? exact : page.locator('.location-card').filter({ hasText: to })
-    await card.first().getByRole('button', { name: 'Directions' }).click()
-    await page.locator('.preview-collapsed-start-btn:not([disabled])').click()
+    if (from) await fix(page, from, 8)
+    else await page.clock.runFor(8500)
+    if (eventPath) {
+      await page.goto(fixture.origin + eventPath)
+      await page.getByRole('button', { name: 'Get Directions' }).click()
+      await page.getByRole('button', { name: 'Start Navigation' }).click()
+    } else {
+      await search.fill(to)
+      await search.press('Enter')
+      // An exact name wins, so "Sports Complex" does not open "Sports Complex & Ground".
+      const exact = page.locator('.location-card').filter({ has: page.getByText(to, { exact: true }) })
+      const card = await exact.count() ? exact : page.locator('.location-card').filter({ hasText: to })
+      await card.first().getByRole('button', { name: 'Directions' }).click()
+      await page.locator('.preview-collapsed-start-btn:not([disabled])').click()
+    }
     await page.locator('.nav-exit-btn').waitFor()
     await page.clock.runFor(1000)
     const at = async (point, accuracy = 10, ms = 2000) => { await fix(page, point, accuracy); await page.clock.runFor(ms) }

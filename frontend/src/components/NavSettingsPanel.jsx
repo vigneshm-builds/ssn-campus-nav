@@ -3,7 +3,9 @@ import Icon from './Icon'
 
 export default function NavSettingsPanel({ voice, open, onClose, headingUp, onToggleHeadingUp }) {
   const dialog = useRef(null)
-  const { settings, setEnabled, setVolume, setRate, testVoice, supported } = voice
+  const { settings, setEnabled, setVolume, setRate, testVoice, supported,
+    voices, selectedVoiceURI, setVoiceURI } = voice
+  const voiceChoice = voices.some(option => option.voiceURI === settings.voiceURI) ? settings.voiceURI : ''
 
   useEffect(() => {
     const panel = dialog.current
@@ -34,6 +36,25 @@ export default function NavSettingsPanel({ voice, open, onClose, headingUp, onTo
       </label>
       {!supported && <p className="voice-settings-warning">Voice guidance is unavailable in this browser.</p>}
       {supported && settings.enabled && <>
+        {supported && voices.length === 0 && (
+          <p className="voice-settings-warning">
+            <Icon name="warning" size={16} /> No on-device voice is available yet.
+          </p>
+        )}
+        <label className="voice-settings-row">
+          <span>Voice</span>
+          <select
+            className="voice-settings-picker"
+            value={voiceChoice}
+            disabled={!supported || voices.length === 0}
+            onChange={e => setVoiceURI(e.target.value)}
+          >
+            <option value="">Automatic</option>
+            {voices.map(option => (
+              <option key={option.voiceURI} value={option.voiceURI}>{option.name} ({option.lang})</option>
+            ))}
+          </select>
+        </label>
         <label className="voice-settings-row">
           <span>Volume <small>{Math.round(settings.volume * 100)}%</small></span>
           <input type="range" min="0" max="1" step="0.05" aria-label="Volume"
@@ -46,7 +67,7 @@ export default function NavSettingsPanel({ voice, open, onClose, headingUp, onTo
             aria-valuetext={settings.rate + ' times normal speed'}
             value={settings.rate} onChange={e => setRate(e.target.valueAsNumber)} />
         </label>
-        <button className="voice-test-btn" onClick={testVoice} disabled={!settings.volume}>
+        <button className="voice-test-btn" onClick={testVoice} disabled={!settings.volume || !selectedVoiceURI}>
           <Icon name="sound" size={16} /> Test voice
         </button>
       </>}

@@ -183,6 +183,7 @@ export function LocationProvider({ children }) {
   const [fullEta, setFullEta]             = useState(null)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcVersion, setRecalcVersion] = useState(0)
+  const [closureDetour, setClosureDetour] = useState(false)
   const [closureStop, setClosureStop] = useState(null)
   const [activeDestination, setActiveDestination] = useState(null) // state mirror of destRef, safe to read during render
 
@@ -326,6 +327,7 @@ export function LocationProvider({ children }) {
       setFullPath(r.path)
       setFullDistance(r.distance_m)
       setFullEta(r.eta_minutes)
+      setClosureDetour(Boolean(r.warning))
       setRecalcVersion((v) => v + 1)
       offRouteRef.current = false
       setOffRoute(false)
@@ -365,6 +367,89 @@ export function LocationProvider({ children }) {
   }, [showGuidance])
 
   // ---------------------------------------------------------------------
+  const stopAutoWalkInternal = useCallback(() => {
+    if (autoWalkTimer.current !== null) {
+      clearInterval(autoWalkTimer.current)
+      autoWalkTimer.current = null
+    }
+    setAutoWalking(false)
+  }, [])
+
+  const setRoute = useCallback((route, destLat, destLng, destId, eventInfo = null, fromGate = false, continuing = false) => {
+    // Protect the route synchronously, before React effects/GPS permission.
+    window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: true } }))
+    stopAutoWalkInternal()
+    setClosureStop(null)
+    setClosureDetour(Boolean(route.warning))
+    pendingArrivalRef.current = false
+    const { path } = route
+    routeRef.current  = path
+    const trip = continuing ? destRef.current.trip : {}
+    destRef.current   = { lat: destLat, lng: destLng, id: destId ?? null, eventInfo, fromGate, trip }
+    lastSnappedNodeRef.current = null
+    lastSnappedAccuracyRef.current = null
+    lastMatchIndexRef.current = null
+    offStreakRef.current = 0
+    onStreakRef.current = 0
+    setActiveDestination(destRef.current)
+    announced.current = new Set()
+    walkedMetersRef.current = 0
+    const dist = pathLength(path)
+    setRemainingPath(path)
+    setRemainingDist(dist)
+    setFullPath(path)
+    setFullDistance(dist)
+    setFullEta(Math.round((dist / 1.4 / 60) * 10) / 10)
+    offRouteRef.current = false
+    setOffRoute(false)
+    setHasRoute(true)
+    showGuidance('Navigation started. Follow the blue route.', 3000)
+  }, [stopAutoWalkInternal, showGuidance])
+
+  const clearRoute = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: false } }))
+    stopAutoWalkInternal()
+    routeRef.current = null
+    destRef.current  = null
+    lastSnappedAccuracyRef.current = null
+    lastMatchIndexRef.current = null
+    offStreakRef.current = 0
+    onStreakRef.current = 0
+    setActiveDestination(null)
+    announced.current = new Set()
+    walkedMetersRef.current = 0
+    setRemainingPath(null)
+    setRemainingDist(null)
+    setLiveEta(null)
+    showGuidance(null)
+    offRouteRef.current = false
+    setOffRoute(false)
+    setHasRoute(false)
+    setFullPath(null)
+    setFullDistance(null)
+    setFullEta(null)
+    setClosureDetour(false)
+    setRecalculating(false)
+  }, [stopAutoWalkInternal, showGuidance])
+
+  // Replace provisional directions in the same update as the accepted fix.
+  // This also works while the walker is looking at the schedule.
+  const resolveGateRoute = useCallback((lat, lng, accuracy) => {
+    const dest = destRef.current
+    if (!dest?.fromGate) return
+    let route
+    try {
+      route = getVisitorRouteSync(lat, lng, dest.id, accuracy)
+    } catch { return } // Keep the provisional route and retry on the next fix.
+    if (!route) return
+    if (route.blocked) {
+      clearRoute()
+      setClosureStop(route.warning || 'No open route found.')
+      return
+    }
+    setRoute(route, dest.lat, dest.lng, dest.id, dest.eventInfo, false, true)
+  }, [clearRoute, setRoute])
+
   // Shared processing pipeline — both real and simulated positions land
   // here. This is identical to the old useUserLocation's onPosition().
   // ---------------------------------------------------------------------
@@ -459,6 +544,7 @@ export function LocationProvider({ children }) {
           shownPositionRef.current = true
           setAcquiringGps(accuracyM > GPS_SOFT_REPLACE_M)
           setPosition({ lat, lng })
+          if (accuracyM <= GPS_SOFT_REPLACE_M) resolveGateRoute(lat, lng, accuracyM)
         }, deadline - now)
         return // still narrowing in — nothing to show yet
       }
@@ -484,6 +570,10 @@ export function LocationProvider({ children }) {
     // Suppress route logic while GPS is still acquiring to avoid false
     // off-route detection and reroutes from a bad initial cell/WiFi fix.
     if (isAcquiring) return
+    if (destRef.current?.fromGate) {
+      resolveGateRoute(lat, lng, accuracyM)
+      return
+    }
 
     // Internal routing calculations can use the matched position if needed,
     // but the public `position` state must remain the raw GPS coordinate.
@@ -586,7 +676,7 @@ export function LocationProvider({ children }) {
         }
       }
     }
-  }, [maybeRecalculate, showGuidance])
+  }, [maybeRecalculate, resolveGateRoute, showGuidance])
 
   /** Set the simulated position AND run it through the shared pipeline,
    *  in one synchronous call — not via a watching effect, so there's no
@@ -720,14 +810,6 @@ export function LocationProvider({ children }) {
     }
   }, [useSimulatedGPS, startRealWatch, applySimulatedPosition])
 
-  const stopAutoWalkInternal = useCallback(() => {
-    if (autoWalkTimer.current !== null) {
-      clearInterval(autoWalkTimer.current)
-      autoWalkTimer.current = null
-    }
-    setAutoWalking(false)
-  }, [])
-
   const stop = useCallback(() => {
     window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: false } }))
     stopRealWatch()
@@ -754,61 +836,9 @@ export function LocationProvider({ children }) {
     setFullPath(null)
     setFullDistance(null)
     setFullEta(null)
+    setClosureDetour(false)
     setRecalculating(false)
   }, [stopRealWatch, stopAutoWalkInternal, showGuidance])
-
-  const setRoute = useCallback((path, destLat, destLng, destId, eventInfo = null, fromGate = false) => {
-    // Protect the route synchronously, before React effects/GPS permission.
-    window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: true } }))
-    stopAutoWalkInternal()
-    setClosureStop(null)
-    pendingArrivalRef.current = false
-    routeRef.current  = path
-    destRef.current   = { lat: destLat, lng: destLng, id: destId ?? null, eventInfo, fromGate }
-    lastSnappedNodeRef.current = null
-    lastSnappedAccuracyRef.current = null
-    lastMatchIndexRef.current = null
-    offStreakRef.current = 0
-    onStreakRef.current = 0
-    setActiveDestination(destRef.current)
-    announced.current = new Set()
-    walkedMetersRef.current = 0
-    const dist = pathLength(path)
-    setRemainingPath(path)
-    setRemainingDist(dist)
-    setFullPath(path)
-    setFullDistance(dist)
-    setFullEta(Math.round((dist / 1.4 / 60) * 10) / 10)
-    offRouteRef.current = false
-    setOffRoute(false)
-    setHasRoute(true)
-    showGuidance('Navigation started. Follow the blue route.', 3000)
-  }, [stopAutoWalkInternal, showGuidance])
-
-  const clearRoute = useCallback(() => {
-    window.dispatchEvent(new CustomEvent('campus:navigation-state', { detail: { active: false } }))
-    stopAutoWalkInternal()
-    routeRef.current = null
-    destRef.current  = null
-    lastSnappedAccuracyRef.current = null
-    lastMatchIndexRef.current = null
-    offStreakRef.current = 0
-    onStreakRef.current = 0
-    setActiveDestination(null)
-    announced.current = new Set()
-    walkedMetersRef.current = 0
-    setRemainingPath(null)
-    setRemainingDist(null)
-    setLiveEta(null)
-    showGuidance(null)
-    offRouteRef.current = false
-    setOffRoute(false)
-    setHasRoute(false)
-    setFullPath(null)
-    setFullDistance(null)
-    setFullEta(null)
-    setRecalculating(false)
-  }, [stopAutoWalkInternal, showGuidance])
 
   // ---------------------------------------------------------------------
   // Listen above the page router so a schedule visit cannot strand an active trip.
@@ -821,8 +851,15 @@ export function LocationProvider({ children }) {
         ? getVisitorRouteSync(position.lat, position.lng, dest.id, accuracy) : null
       route = live ?? getRouteSync('main-gate', dest.id)
       if (!route.blocked) {
-        setRoute(route.path, dest.lat, dest.lng, dest.id, dest.eventInfo, !live)
-        setRecalcVersion(n => n + 1)
+        const samePath = route.path.length === routeRef.current?.length && route.path.every((point, i) =>
+          point.lat === routeRef.current[i].lat && point.lng === routeRef.current[i].lng)
+        if (samePath && dest.fromGate === !live) {
+          setClosureDetour(Boolean(route.warning))
+          return
+        }
+        // A moving GPS origin alone is not a detour.
+        setRoute(route, dest.lat, dest.lng, dest.id, dest.eventInfo, !live, true)
+        if (closureDetour || route.warning) setRecalcVersion(n => n + 1)
         return
       }
     } catch { /* Stop if the updated trip cannot be checked. */ }
@@ -967,7 +1004,7 @@ export function LocationProvider({ children }) {
     // Feature 1 — automatic recalculation
     fullPath, fullDistance, fullEta,
     recalculating, recalcVersion,
-    destination: activeDestination, closureStop,
+    destination: activeDestination, closureDetour, closureStop,
 
     // dev-mode additions
     devModeAvailable,
@@ -986,7 +1023,7 @@ export function LocationProvider({ children }) {
     position, accuracy, acquiringGps, tracking, error,
     permissionDenied, remainingPath, remainingDist, liveEta, guidance, offRoute,
     start, stop, setRoute, clearRoute, speed, gpsCourse,
-    fullPath, fullDistance, fullEta, recalculating, recalcVersion, activeDestination, closureStop,
+    fullPath, fullDistance, fullEta, recalculating, recalcVersion, activeDestination, closureDetour, closureStop,
     devModeAvailable, useSimulatedGPS, simPosition, hasRoute, autoWalking,
     toggleSimulatedGPS, moveSim, setSimLatLng, startAutoWalk, stopAutoWalk,
     goOffRoute, resetToActualGPS,

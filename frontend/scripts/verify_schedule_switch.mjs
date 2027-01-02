@@ -28,10 +28,32 @@ try {
     return { context, page }
   }
   const schedule = page => page.getByRole('link', { name: 'Fest Schedule' })
+  const checkMissingPage = async (page, scheduleOn) => {
+    const main = page.getByRole('main')
+    await main.getByRole('heading', { level: 1, name: 'Page not found' }).waitFor({ timeout: 5000 })
+    const mapLink = main.getByRole('link', { name: 'Back to campus map' })
+    assert.equal(await mapLink.getAttribute('href'), '/')
+    const scheduleLink = main.getByRole('link', { name: 'View schedule' })
+    if (scheduleOn) {
+      assert.equal(await scheduleLink.getAttribute('href'), '/events')
+    } else {
+      assert.equal(await scheduleLink.count(), 0, 'missing page linked to the disabled schedule')
+      await schedule(page).waitFor({ state: 'hidden' })
+      assert.equal(await scheduleLink.count(), 0, 'missing page linked to the disabled schedule after loading it')
+    }
+    return { mapLink, scheduleLink }
+  }
 
   // A visitor who already has the app open while the schedule is still on.
   const early = await open('/')
   await schedule(early.page).waitFor()
+
+  const missing = await open('/nothing-here')
+  const { scheduleLink } = await checkMissingPage(missing.page, true)
+  await scheduleLink.click()
+  await missing.page.waitForURL(fixture.origin + '/events')
+  await missing.page.getByRole('heading', { name: 'Fest Schedule' }).waitFor()
+  await missing.context.close()
 
   // The owner switches it off in the admin console and publishes.
   phase = 'admin'
@@ -50,6 +72,15 @@ try {
     await early.page.waitForTimeout(50)
   }
   assert.equal(await schedule(early.page).count(), 0, 'an open app kept the Schedule button after the publication')
+
+  for (const path of ['/nothing-here', '/schedule']) {
+    const visitor = await open(path)
+    const { mapLink } = await checkMissingPage(visitor.page, false)
+    await mapLink.click()
+    await visitor.page.waitForURL(fixture.origin + '/')
+    await visitor.page.getByRole('textbox', { name: 'Search campus' }).waitFor()
+    await visitor.context.close()
+  }
 
   for (const path of ['/events', '/event/' + eventId]) {
     const visitor = await open(path)

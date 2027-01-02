@@ -79,9 +79,16 @@ try {
       await loaded
       await page.clock.runFor(1000)
     }
+    await change('seg_hostel_road')
+    assert.equal(await page.getByText('Route updated. Follow the new path.').count(), 0,
+      'An unrelated closure announced a new path')
+    assert.deepEqual((await mapView(page)).path, before, 'The unrelated closure changed the route')
+    assert.equal(await page.getByRole('status').filter({ hasText: /Road closure/ }).count(), 0,
+      'An unrelated closure showed a detour notice')
     await change('seg_ladies_hostel')
     // The app checks the new data before it reroutes, so wait for it to say so.
     await page.getByRole('status').filter({ hasText: /Road closure/ }).first().waitFor()
+    await page.getByText('Route updated. Follow the new path.').waitFor()
     assert.notDeepEqual((await mapView(page)).path, before, 'The active route ignored the detour')
     await change('seg_main_spine')
     await page.getByRole('alert').filter({ hasText: /No open route/ }).waitFor()

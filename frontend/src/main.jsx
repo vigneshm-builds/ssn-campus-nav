@@ -8,6 +8,7 @@ import { CampusHelp, EventPage, EventsList } from './lazy/routes.jsx'
 import { registerSW } from 'virtual:pwa-register'
 import { watchCampusWorker } from './pwa/updateGuards.js'
 import LocationDeepLink from './pages/LocationDeepLink.jsx'
+import NotFound from './pages/NotFound.jsx'
 import BootGate from './components/BootGate.jsx'
 import ScheduleOnly from './components/ScheduleOnly.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
@@ -39,6 +40,7 @@ createRoot(document.getElementById('root')).render(
                 <Route path="location/:locationId" element={<LocationDeepLink />} />
                 <Route path="events" element={<ScheduleOnly><EventsList /></ScheduleOnly>} />
                 <Route path="help" element={<CampusHelp />} />
+                <Route path="*" element={<NotFound />} />
               </Route>
             </Routes>
           </BrowserRouter>

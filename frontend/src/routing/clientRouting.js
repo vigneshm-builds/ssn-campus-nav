@@ -49,19 +49,31 @@ function requireRoadStatus() {
   if (!roadSegmentsReady) throw new Error('Road status is still loading. Please retry shortly.')
 }
 
-/** Equivalent of GET /api/route?from_id=…&to_id=…, computed synchronously. */
-export function routeToLocationSync(fromId, toId) {
-  requireRoadStatus()
-  return routeBetweenLocations(currentGraph(), roadSegments, locationsById, fromId, toId)
+// A successful route only needs a warning if the closures changed its path.
+function calculateWithClosures(calculate) {
+  const route = calculate(roadSegments)
+  if (!route.warning || route.blocked) return route
+  const openPath = calculate([]).path
+  const samePath = route.path.length === openPath.length && route.path.every((point, index) =>
+    point.lat === openPath[index].lat && point.lng === openPath[index].lng)
+  return samePath ? { ...route, warning: null } : route
 }
 
-/** Equivalent of GET /api/route?from_lat=…&from_lng=…&to_id=…&accuracy=…&prefer_node=…,
- *  computed synchronously. */
+/** Route between campus locations, computed synchronously. */
+export function routeToLocationSync(fromId, toId) {
+  requireRoadStatus()
+  const graph = currentGraph()
+  return calculateWithClosures(segments => routeBetweenLocations(graph, segments, locationsById, fromId, toId))
+}
+
+/** Route from a GPS coordinate, computed synchronously. */
 export function routeFromCoordsSync(lat, lng, toId, accuracyM, preferNodeId) {
   requireRoadStatus()
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new Error('Invalid coordinates')
-  return routeFromPoint(currentGraph(), roadSegments, locationsById, lat, lng, toId, {
+  const graph = currentGraph()
+  const options = {
     accuracyM: accuracyM ?? null,
     preferNodeId: preferNodeId ?? null,
-  })
+  }
+  return calculateWithClosures(segments => routeFromPoint(graph, segments, locationsById, lat, lng, toId, options))
 }
