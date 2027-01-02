@@ -13,7 +13,6 @@ import { getEvent, getEvents, getLocation, getRouteSync, getVisitorRouteSync } f
 import { subscribe } from '../data/dataClient'
 import { track } from '../analytics/analyticsClient'
 import { useLocationContext } from '../context/LocationContext'
-import { useVoiceGuidance } from '../hooks/useVoiceGuidance'
 import { haversine } from '../utils/geo'
 import { campusDay } from '../utils/campusDate'
 import { isSafeUrl } from '../utils/url'
@@ -87,12 +86,7 @@ export default function EventPage() {
 
   const {
     setRoute, start: startTracking, tracking, acquiringGps, position, accuracy,
-    hasRoute, remainingDist, remainingPath, offRoute,
   } = useLocationContext()
-
-  const voice = useVoiceGuidance({
-    tracking, hasRoute, remainingDist, remainingPath, offRoute,
-  })
 
   // Phase 4A.1 fix: a single failed getEvent() used to be permanent — the
   // only way to recover was to leave this page and come back (effectively
@@ -177,7 +171,6 @@ export default function EventPage() {
   const handleStartNavigation = useCallback(() => {
     if (!routePreview?.route || !event?.location) return
     const { id, lat, lng } = event.location
-    voice.resetForNewRoute()
     // Keep room information with the active route instead of browser history.
     const eventInfo = {
       room:     event.room_number  || null,
@@ -189,7 +182,7 @@ export default function EventPage() {
     setRoute(routePreview.route.path, lat, lng, id, eventInfo, routePreview.fromGate)
     if (!tracking) startTracking()
     navigate('/')
-  }, [routePreview, event, voice, setRoute, tracking, startTracking, navigate])
+  }, [routePreview, event, setRoute, tracking, startTracking, navigate])
 
   // ── Distance from user to venue ───────────────────────────────────────
   const distToVenue = useMemo(() => {

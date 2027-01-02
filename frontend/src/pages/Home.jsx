@@ -25,7 +25,6 @@ import Icon from '../components/Icon'
 import RoutePreviewPanel from '../components/RoutePreviewPanel'
 import NearbyFacilities from '../components/NearbyFacilities'
 import CompassWidget from '../components/CompassWidget'
-import NavCompass from '../components/NavCompass'
 import NavSettingsPanel from '../components/NavSettingsPanel'
 import { getLocations, searchLocations, getRoute, getRouteSync, getVisitorRoute, getVisitorRouteSync, getRoadSegments, getEvents } from '../api'
 import { useLocationContext } from '../context/LocationContext'
@@ -132,25 +131,6 @@ export default function Home() {
 
   // Voice settings panel
   const [navSettingsOpen, setNavSettingsOpen] = useState(false)
-  // Priority 1 (Phase 4.2.4) — Navigation Settings. `headingUp` (declared
-  // further down, unchanged) doubles as "Rotate Map While Walking"; these
-  // are new. All are plain session-lifetime state per the
-  // spec ("persist during the current navigation session") — see
-  // NavSettingsPanel.jsx's header comment for why that doesn't need
-  // localStorage the way voice guidance does.
-  const [showCompass, setShowCompass]   = useState(false) // default OFF — "Compass hidden unless explicitly enabled"
-  const [autoRecenter, setAutoRecenter] = useState(false)
-  const [dynamicZoom, setDynamicZoom]   = useState(true)
-  // Priority 1 (Phase 4.5) — default is now 'native': leaflet-rotate's own
-  // compassBearing handler drives the map directly (see MapView.jsx's
-  // NavigationController), with a small dead-zone + light smoothing wrapper
-  // around map.setBearing() to take the edge off magnetometer jitter without
-  // building a second heading pipeline. 'smart' (our own GPS/compass fusion)
-  // stays selectable in Navigation Settings for anyone who prefers its
-  // heavier stabilization. See MapView.jsx for how exactly one of the two
-  // ever drives map.setBearing() at a time.
-  const [headingMode, setHeadingMode]   = useState('native')
-
   // ── Phase 1: Navigation mode state ─────────────────────────────────────
   const [navMode, setNavMode]                     = useState(false)
   // Phase 11: room/floor/wing info from event navigation
@@ -162,8 +142,6 @@ export default function Home() {
   const [userManuallyPanned, setUserManuallyPanned] = useState(false)
   // Phase 4A: heading-up navigation mode (true = map rotates with user direction)
   const [headingUp, setHeadingUp] = useState(true)
-  // Phase 4A: current map bearing reported by NavigationController
-  const [currentBearing, setCurrentBearing] = useState(0)
   // Phase 4.2: clipboard feedback for share button (non-Web-Share browsers)
   const [shareCopied, setShareCopied] = useState(false)
   // The optional analytics batch records elapsed time when a trip ends.
@@ -187,7 +165,7 @@ export default function Home() {
 
   const atDestination = Boolean(navMode && tracking && !acquiringGps && position &&
     isAtDestination(position.lat, position.lng, navDestination, remainingDist, accuracy))
-  const voice = useVoiceGuidance({ tracking, hasRoute, remainingDist, remainingPath, offRoute, arrived: arrived || atDestination })
+  const voice = useVoiceGuidance({ tracking, hasRoute: navMode && hasRoute, recalcVersion, remainingDist, remainingPath, offRoute, arrived: arrived || atDestination })
 
   // ── Phase 4.2.2 — Draggable nav bottom sheet (3 snap points) ───────────
   // Peeks are in px of sheet visible above the viewport bottom edge.
@@ -491,9 +469,6 @@ export default function Home() {
     return { icon: 'check', text: 'Navigation Ready' }
   }, [navMode, gpsPermissionDenied, position, accuracy, headingUp, rawHeading, gpsCourse, compassSupported, compassNeedsPermission, compassPermissionState])
 
-  // Reset voice dedup on recalculation — pass remainingPath so a turn that's
-  // still the immediate upcoming one after the reroute isn't re-announced
-  // (see useVoiceGuidance.js resetForNewRoute for the full reasoning).
   const prevRecalcVersionRef = useRef(recalcVersion)
   const [routeUpdated, setRouteUpdated] = useState(false)
   useEffect(() => {
@@ -501,28 +476,18 @@ export default function Home() {
     const timer = setTimeout(() => setRouteUpdated(false), 5000)
     return () => clearTimeout(timer)
   }, [routeUpdated, recalcVersion])
-  const remainingPathRef = useRef(remainingPath)
-  remainingPathRef.current = remainingPath
   useEffect(() => {
     if (recalcVersion !== prevRecalcVersionRef.current) {
       prevRecalcVersionRef.current = recalcVersion
-      voice.resetForNewRoute(remainingPathRef.current)
-      // Rerouting is instant, so offRoute never stays on long enough to announce.
-      voice.speak('Route updated. Follow the new path.')
       setRouteUpdated(true)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recalcVersion, voice.resetForNewRoute])
+  }, [recalcVersion])
 
   // Restore a route that is still active when returning to the map, even without GPS.
-  const voiceRef = useRef(null)
-  voiceRef.current = voice
   useEffect(() => {
     if (hasRoute) {
       setNavMode(true)
-      setFollowUser(autoRecenter)
-      const announcement = setTimeout(() => voiceRef.current?.announceNavigationStart(), 300)
-      return () => clearTimeout(announcement)
+      setFollowUser(true)
     }
     // only on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -604,7 +569,6 @@ export default function Home() {
 
   useEffect(() => {
     if (!closureStop) return
-    voiceRef.current?.cancel()
     setNavMode(false)
     setFollowUser(false)
     setRoutePath(null)
@@ -840,13 +804,11 @@ export default function Home() {
       return
     }
     previewRequestIdRef.current++ // invalidate any preview fetch still in flight
-    voice.resetForNewRoute()
     setRoute(route.path, previewLoc.lat, previewLoc.lng, previewLoc.id, null, routeFromFallbackRef.current)
     setRouteWarning(route.warning || null)
     setRouteDist(route.distance_m)
-    voice.announceNavigationStart()
     if (!tracking) startTracking()
-    setFollowUser(autoRecenter)
+    setFollowUser(true)
     setPreviewActive(false)
     setPreviewRoutes(null)
     // Phase 1: enter navigation mode
@@ -971,15 +933,6 @@ export default function Home() {
     setArrived(false)
     setUserManuallyPanned(false)
     setArrivalEvents([])
-    // Priority 4 (Phase 4.2.5): NOT resetting headingUp here anymore.
-    // "Return to North-Up" already happens on its own — the map only
-    // rotates while navMode is true (see the headingUp={navMode &&
-    // headingUp} prop passed to MapView), so exiting navigation already
-    // shows North-Up regardless of this setting's stored value. Actively
-    // resetting the setting itself would throw away the user's
-    // preference the moment they exit, breaking "preserve all Navigation
-    // Settings" for their next Start Navigation.
-    setCurrentBearing(0)
   }
 
   // Phase 14: recenter map on user.
@@ -1002,20 +955,20 @@ export default function Home() {
   // Bug 6: Heading-Up is now a simple, explicit user toggle — one
   // handler that flips the preference. Recenter (above) never calls this.
   const handleToggleHeadingUp = useCallback(() => {
-    setHeadingUp(h => {
-      const next = !h
-      if (next) { setFollowUser(true); setUserManuallyPanned(false) }
-      else { setCurrentBearing(0) }
-      return next
-    })
-  }, [])
+    if (!headingUp) {
+      setFollowUser(true)
+      setUserManuallyPanned(false)
+      requestCompassPermission()
+    }
+    setHeadingUp(!headingUp)
+  }, [headingUp, requestCompassPermission])
 
   function handleToggleTracking() {
     if (tracking) {
       stopTracking(); setFollowUser(false); voice.cancel()
     } else {
       startTracking()
-      if (routePath) setFollowUser(autoRecenter)
+      if (routePath) setFollowUser(true)
     }
   }
 
@@ -1098,7 +1051,6 @@ export default function Home() {
           userAccuracy={accuracy ?? 0}
           acquiringGps={!!acquiringGps}
           followUser={followUser}
-          dynamicZoom={dynamicZoom}
           zoom={17}
           previewActive={previewActive}
           previewTopInset={previewActive && previewSheet.tier === 'collapsed' && !previewSheet.dragging ? mapLayout?.topInset : undefined}
@@ -1121,13 +1073,14 @@ export default function Home() {
             : null}
           mapHeading={navMode ? mapHeading : null}
           headingUp={navMode && headingUp}
-          headingMode={headingMode}
+          // Use the walking course when available. Native compass events also
+          // work on phones that report no GPS heading or speed.
+          headingMode={followUser && gpsCourse == null ? 'native' : 'smart'}
           declutter={navMode || previewActive}
           nextTurnDist={navMode ? nextTurn?.distanceM ?? null : null}
           remainingDist={navMode ? remainingDist : null}
           recalcVersion={recalcVersion}
           onMapDrag={handleMapDrag}
-          onRotationChange={setCurrentBearing}
           onToggleHeadingUp={handleToggleHeadingUp}
         />
       </div>
@@ -1209,7 +1162,7 @@ export default function Home() {
                 {displayEta != null && <span className="status-pill">~{displayEta} min</span>}
                 <button className="voice-settings-trigger status-pill"
                   onClick={() => setNavSettingsOpen(true)} aria-label="Navigation settings">
-                  <Icon name={voice.settings.enabled ? 'sound' : 'mute'} size={16} />
+                  <Icon name={voice.supported && voice.settings.enabled && voice.settings.volume > 0 ? 'sound' : 'mute'} size={16} />
                 </button>
                 {routePath && <button className="status-clear" aria-label="Clear route" onClick={handleClear}><Icon name="close" size={15} /></button>}
                 {(routeError || (gpsError && !gpsPermissionDenied)) && (
@@ -1432,13 +1385,6 @@ export default function Home() {
               itself already auto-activates the instant navCameraActive
               goes true (see the useNavCamera call above) — the button
               only ever reflects/flips that state, same as before. */}
-
-          {/* The compass needle is a fully separate, purely informational
-              overlay — "Show Compass" only ever hides/shows THIS, and can
-              never touch the Heading-Up toggle. */}
-          {showCompass && (
-            <NavCompass mapHeading={currentBearing} headingUp={headingUp} />
-          )}
 
           {/* Phase 6 — Prominent off-route / recalculating banner */}
           {(offRoute || recalculating) && (
@@ -1716,14 +1662,6 @@ export default function Home() {
         onClose={() => setNavSettingsOpen(false)}
         headingUp={headingUp}
         onToggleHeadingUp={handleToggleHeadingUp}
-        headingMode={headingMode}
-        onSetHeadingMode={setHeadingMode}
-        showCompass={showCompass}
-        onToggleShowCompass={setShowCompass}
-        autoRecenter={autoRecenter}
-        onToggleAutoRecenter={setAutoRecenter}
-        dynamicZoom={dynamicZoom}
-        onToggleDynamicZoom={setDynamicZoom}
       />
 
       {navMode && !arrived && userManuallyPanned && (
