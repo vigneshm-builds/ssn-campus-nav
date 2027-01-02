@@ -1,3 +1,5 @@
+import { locationAliases } from './locationAliases.js'
+
 const aliases = { bme: 'biomedical', biomedical: 'bme', 'biomedical block': 'bme block', cdc: 'career development', admin: 'administration', mess: 'canteen' }
 
 // The same longest matching blocks used by Python's SequenceMatcher for
@@ -17,7 +19,7 @@ function similarity(a, b) {
 }
 
 export function searchCampusLocations(locations, query) {
-  const q = (query || '').trim().toLowerCase()
+  const q = (query || '').trim().toLowerCase().replace(/\s+/g, ' ')
   if (!q) return []
   const patterns = [q.replace(/[,()]/g, ''), aliases[q]].filter(Boolean)
   if (!patterns.length) return []
@@ -29,7 +31,13 @@ export function searchCampusLocations(locations, query) {
     return name === q ? 0 : name.startsWith(q) ? 1 : word(name) ? 2 : name.includes(q) ? 3 : dept.startsWith(q) || word(dept) ? 4 : dept.includes(q) ? 5 : cat.includes(q) ? 6 : 7
   }
   const found = locations.filter(l => patterns.some(p => fields(l).some(f => f.includes(p))))
-  if (found.length) return found.sort((a, b) => {
+  // Keep direct matches and their ranking ahead of alternate names.
+  const restroomQuery = /^(?:toilets?|bathrooms?|restrooms?|washrooms?)$/.test(q)
+  const matches = found.length ? found : locations.filter(l =>
+    (Object.hasOwn(locationAliases, l.id) && locationAliases[l.id].includes(q)) ||
+    (restroomQuery && l.facilities?.includes('restroom')),
+  )
+  if (matches.length) return matches.sort((a, b) => {
     const an = (a.name || '').toLowerCase(), bn = (b.name || '').toLowerCase()
     return rank(a) - rank(b) || (an > bn ? 1 : an < bn ? -1 : 0)
   })

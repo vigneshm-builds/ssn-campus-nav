@@ -130,6 +130,7 @@ try {
   for (const [query, id] of [
     ['BME', 'biomed-block'], ['BME Block', 'biomed-block'], ['Biomedical Block', 'biomed-block'], ['Biomedical Engineering', 'biomed-block'],
     ['Chemical Block', 'chemical-block'], ['Chemical Engineering', 'chemical-block'],
+    ['oat', 'open-air-theatre'], ['medical centre', 'medical-center'], ['placement', 'cdc-block'], ['clock  tower', 'clock-tower'],
   ]) {
     assert.equal(search.searchCampusLocations(locations, query)[0]?.id, id, 'Top campus search result for ' + query)
     assert.equal((await api.getLocation(id)).id, id, 'Direct place link for ' + query)
@@ -142,6 +143,9 @@ try {
   const coordinates = ({ path }) => path.map(({ lat, lng }) => [lat, lng])
   assert.deepEqual(coordinates(chemical), coordinates(bme), 'Departments share the same walking approach offline')
   assert(search.searchCampusLocations(locations, 'libary').some(l => /library/i.test(l.name)))
+  assert.deepEqual(new Set(search.searchCampusLocations(locations, 'toilet').map(l => l.id)),
+    new Set(locations.filter(l => l.facilities?.includes('restroom')).map(l => l.id)),
+    'Toilet search finds the buildings with a restroom')
   local.setRoadSegmentsSnapshot([{ id: 'test', name: 'Test Road', closed: true, bbox: { lat_min: 12.74, lat_max: 12.76, lng_min: 80.18, lng_max: 80.21 } }])
   assert.match(api.getRouteSync('main-gate', 'cse-block').warning, /Test Road/)
   const realNow = Date.now
