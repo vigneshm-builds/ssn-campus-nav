@@ -111,7 +111,8 @@ export function useVoiceGuidance({
   useEffect(() => {
     if (!tracking || !hasRoute || remainingDist == null || !settings.enabled) return
 
-    const state = trip.current ?? (trip.current = newTrip(turnPlan))
+    const state = { ...(trip.current ?? newTrip(turnPlan)) }
+    trip.current = state
     const [turn, next] = turns
     const key = turn && turnKey(turn)
     if (state.plan !== turnPlan) {
